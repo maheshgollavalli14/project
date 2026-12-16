@@ -2,6 +2,8 @@ import { prisma } from '../config/db.js';
 import { IsolatedRunner } from './execution/isolatedRunner.js';
 import { ScoringService } from './scoring.service.js';
 import { logger } from '../utils/logger.js';
+import { ParticipantRoundProgress } from '@prisma/client';
+import { reconcileQuestionOrder } from '../utils/questionOrder.js';
 
 export class ContestService {
   /**
@@ -239,5 +241,99 @@ export class ContestService {
       submittedAt: now,
       progress,
     };
+  }
+
+  /**
+   * Retrieves or atomically initializes a participant's stable per-round question order.
+   * Ensures concurrent first-time requests cannot overwrite one another and that existing
+   * orders are never reshuffled across refreshes, re-logins, or round reopens.
+   */
+  static async getOrAssignParticipantQuestionOrder(
+    userId: string,
+    roundId: string,
+    eligibleQuestionIds: readonly string[],
+    existingProgress?: ParticipantRoundProgress | null
+  ): Promise<string[]> {
+    const progress =
+      existingProgress !== undefined
+        ? existingProgress
+        : await prisma.participantRoundProgress.findUnique({
+            where: { userId_roundId: { userId, roundId } },
+          });
+
+    const { orderedIds, changed } = reconcileQuestionOrder(
+      progress?.questionOrder ?? [],
+      eligibleQuestionIds
+    );
+
+    if (!progress) {
+      // First visit: create progress with shuffled order; empty update preserves winner on race
+      await prisma.participantRoundProgress.upsert({
+        where: { userId_roundId: { userId, roundId } },
+        update: {},
+        create: {
+          userId,
+          roundId,
+          status: 'IN_PROGRESS',
+          startedAt: new Date(),
+          questionOrder: orderedIds,
+        },
+      });
+
+      const persisted = await prisma.participantRoundProgress.findUnique({
+        where: { userId_roundId: { userId, roundId } },
+      });
+
+      if (persisted && persisted.questionOrder.length === 0 && orderedIds.length > 0) {
+        await prisma.participantRoundProgress.updateMany({
+          where: { userId, roundId, questionOrder: { isEmpty: true } },
+          data: { questionOrder: orderedIds },
+        });
+        const filled = await prisma.participantRoundProgress.findUnique({
+          where: { userId_roundId: { userId, roundId } },
+        });
+        return reconcileQuestionOrder(filled?.questionOrder ?? orderedIds, eligibleQuestionIds).orderedIds;
+      }
+
+      return reconcileQuestionOrder(persisted?.questionOrder ?? orderedIds, eligibleQuestionIds).orderedIds;
+    }
+
+    if (progress.questionOrder.length === 0 && orderedIds.length > 0) {
+      // Existing pre-order row: atomically fill only if still empty
+      await prisma.participantRoundProgress.updateMany({
+        where: { userId, roundId, questionOrder: { isEmpty: true } },
+        data: { questionOrder: orderedIds },
+      });
+      if (progress.status === 'NOT_STARTED') {
+        await prisma.participantRoundProgress.update({
+          where: { userId_roundId: { userId, roundId } },
+          data: { status: 'IN_PROGRESS', startedAt: progress.startedAt || new Date() },
+        });
+      }
+      const persisted = await prisma.participantRoundProgress.findUnique({
+        where: { userId_roundId: { userId, roundId } },
+      });
+      return reconcileQuestionOrder(persisted?.questionOrder ?? orderedIds, eligibleQuestionIds).orderedIds;
+    }
+
+    if (changed) {
+      // Admin published/unpublished questions mid-round: persist reconciled order while keeping saved relative order
+      await prisma.participantRoundProgress.update({
+        where: { userId_roundId: { userId, roundId } },
+        data: {
+          questionOrder: orderedIds,
+          ...(progress.status === 'NOT_STARTED'
+            ? { status: 'IN_PROGRESS', startedAt: progress.startedAt || new Date() }
+            : {}),
+        },
+      });
+    } else if (progress.status === 'NOT_STARTED') {
+      await prisma.participantRoundProgress.update({
+        where: { userId_roundId: { userId, roundId } },
+        data: { status: 'IN_PROGRESS', startedAt: progress.startedAt || new Date() },
+      });
+    }
+
+    return orderedIds;
   }
 }

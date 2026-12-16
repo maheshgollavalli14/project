@@ -5,6 +5,7 @@ import { TimerService } from '../services/timer.service.js';
 import { QualificationService } from '../services/qualification.service.js';
 import { ContestService } from '../services/contest.service.js';
 import { FullscreenTimerService } from '../services/fullscreenTimer.service.js';
+import { orderQuestionsByIds } from '../utils/questionOrder.js';
 import { z } from 'zod';
 
 const saveCodeSchema = z.object({
@@ -181,7 +182,8 @@ export class ContestController {
         return;
       }
 
-      // 2. Strict status check for non-admin participants
+      // 2. Strict status check and per-user randomized question ordering for non-admin participants
+      let participantQuestionOrder: string[] | null = null;
       if (req.user?.role !== 'ADMIN') {
         if (round.status === 'UPCOMING') {
           res.status(403).json({
@@ -257,27 +259,14 @@ export class ContestController {
           }
         }
 
-        // Mark round as IN_PROGRESS if not already started
-        if (!progress || progress.status === 'NOT_STARTED') {
-          await prisma.participantRoundProgress.upsert({
-            where: {
-              userId_roundId: {
-                userId: userId!,
-                roundId: round.id,
-              },
-            },
-            update: {
-              status: 'IN_PROGRESS',
-              startedAt: progress?.startedAt || new Date(),
-            },
-            create: {
-              userId: userId!,
-              roundId: round.id,
-              status: 'IN_PROGRESS',
-              startedAt: new Date(),
-            },
-          });
-        }
+        // Assign or restore stable per-participant, per-round randomized question order
+        const eligibleQuestionIds = (round.questions as any[]).map((q) => q.id);
+        participantQuestionOrder = await ContestService.getOrAssignParticipantQuestionOrder(
+          userId!,
+          round.id,
+          eligibleQuestionIds,
+          progress
+        );
       }
 
       // Fetch saved codes/answers for this user
@@ -299,7 +288,7 @@ export class ContestController {
       const isAdmin = req.user?.role === 'ADMIN';
 
       // Attach saved states
-      const questionsWithState = (round.questions as any[]).map((q: any) => {
+      const rawQuestionsWithState = (round.questions as any[]).map((q: any) => {
         const saved = savedMap.get(q.id);
 
         // For non-admin participants, NEVER expose expectedOutput on coding/debugging/jumbled questions or Round 2
@@ -313,6 +302,10 @@ export class ContestController {
           savedState: saved || null,
         };
       });
+
+      const questionsWithState = participantQuestionOrder
+        ? orderQuestionsByIds(rawQuestionsWithState, participantQuestionOrder)
+        : rawQuestionsWithState;
 
       // Authoritative count of fullscreen exits for this user in this round
       const fullscreenExitCount = userId

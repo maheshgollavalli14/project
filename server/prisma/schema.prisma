@@ -364,15 +364,16 @@ model UserSession {
 }
 
 model ParticipantRoundProgress {
-  id           String                 @id @default(uuid())
-  userId       String
-  roundId      String
-  status       ParticipantRoundStatus @default(NOT_STARTED)
-  startedAt    DateTime?
-  submittedAt  DateTime?
-  lockedAt     DateTime?
-  createdAt    DateTime               @default(now())
-  updatedAt    DateTime               @updatedAt
+  id            String                 @id @default(uuid())
+  userId        String
+  roundId       String
+  status        ParticipantRoundStatus @default(NOT_STARTED)
+  questionOrder String[]               @default([])
+  startedAt     DateTime?
+  submittedAt   DateTime?
+  lockedAt      DateTime?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
 
   user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   round        ContestRound           @relation(fields: [roundId], references: [id], onDelete: Cascade)
