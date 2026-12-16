@@ -18,7 +18,11 @@ services:
         value: https://client-rho-eosin.vercel.app
       - key: COOKIE_SECURE
         value: "true"
+      # Supabase Transaction Pooler URL (port 6543 with ?pgbouncer=true) for runtime
       - key: DATABASE_URL
+        sync: false
+      # Supabase Direct / Session Pooler URL (port 5432) for Prisma schema operations
+      - key: DIRECT_URL
         sync: false
       - key: JWT_SECRET
         generateValue: true

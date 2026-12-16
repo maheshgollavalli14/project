@@ -17,6 +17,7 @@ const envSchema = z.object({
   SERVER_URL: z.string().default('http://localhost:5000'),
   SOCKET_URL: z.string().default('http://localhost:5000'),
   DATABASE_URL: z.string().min(1),
+  DIRECT_URL: z.string().optional(),
   JWT_SECRET: z.string().min(16),
   SESSION_SECRET: z.string().default('session-secret'),
   COOKIE_SECURE: z.string().transform((v) => v === 'true').default('false'),
