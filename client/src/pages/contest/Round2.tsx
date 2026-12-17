@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { api } from '../../services/api.js';
 import { getSocket } from '../../services/socket.js';
 import { useAuthStore } from '../../stores/authStore.js';
@@ -33,6 +33,7 @@ export const Round2: React.FC = () => {
   const [runResults, setRunResults] = useState<any>(null);
   const [submissionFeedback, setSubmissionFeedback] = useState<any>(null);
   const [submittedQuestions, setSubmittedQuestions] = useState<Set<string>>(new Set());
+  const lastSavedRef = useRef<Map<string, string>>(new Map());
   const [accessError, setAccessError] = useState<{
     code: string;
     message: string;
@@ -58,6 +59,15 @@ export const Round2: React.FC = () => {
                 setQuestions(qList);
 
                 if (qList.length > 0) {
+                  qList.forEach((q: Question) => {
+                    lastSavedRef.current.set(
+                      q.id,
+                      JSON.stringify({
+                        code: q.savedState?.code || q.initialCode || '',
+                        language: q.savedState?.language || 'python',
+                      })
+                    );
+                  });
                   setCode(qList[0].savedState?.code || qList[0].initialCode || '');
                   setLanguage(qList[0].savedState?.language || 'python');
                 }
@@ -82,20 +92,32 @@ export const Round2: React.FC = () => {
 
   const currentQ = questions[currentIndex];
 
-  // Debounced autosave effect for code changes
+  // Debounced autosave effect for code changes (skips duplicate unchanged payloads)
   useEffect(() => {
     if (!currentQ) return;
+    const payload = { code, language };
+    const serialized = JSON.stringify(payload);
+    if (lastSavedRef.current.get(currentQ.id) === serialized) return;
+
     const timer = setTimeout(() => {
-      api.post(`/api/questions/${currentQ.id}/save`, { code, language }).catch(() => {});
-    }, 1500);
+      if (lastSavedRef.current.get(currentQ.id) === serialized) return;
+      api
+        .post(`/api/questions/${currentQ.id}/save`, payload)
+        .then(() => {
+          lastSavedRef.current.set(currentQ.id, serialized);
+        })
+        .catch(() => {});
+    }, 2000);
     return () => clearTimeout(timer);
   }, [code, language, currentQ?.id]);
 
   const handleSelectQuestion = (idx: number) => {
     if (idx === currentIndex) return;
 
-    // 1. Save current question code before switching
+    // 1. Save current question code before switching only if modified
     if (currentQ) {
+      const payload = { code, language };
+      const serialized = JSON.stringify(payload);
       const updated = [...questions];
       updated[currentIndex].savedState = {
         ...updated[currentIndex].savedState,
@@ -105,7 +127,14 @@ export const Round2: React.FC = () => {
       };
       setQuestions(updated);
 
-      api.post(`/api/questions/${currentQ.id}/save`, { code, language }).catch(() => {});
+      if (lastSavedRef.current.get(currentQ.id) !== serialized) {
+        api
+          .post(`/api/questions/${currentQ.id}/save`, payload)
+          .then(() => {
+            lastSavedRef.current.set(currentQ.id, serialized);
+          })
+          .catch(() => {});
+      }
     }
 
     // 2. Switch to target question with isolated code

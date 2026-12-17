@@ -4,9 +4,11 @@ import { Server } from 'socket.io';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import compression from 'compression';
 import { env } from './config/env.js';
 import { logger } from './utils/logger.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { generalLimiter } from './middleware/rateLimiter.js';
 import { registerSocketHandlers } from './sockets/index.js';
 import { TimerService } from './services/timer.service.js';
 import { prisma } from './config/db.js';
@@ -21,7 +23,10 @@ import paymentRoutes from './routes/payment.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 
 const app = express();
+app.set('trust proxy', 1); // Trust Render/Vercel reverse proxy headers for accurate req.ip
 const server = http.createServer(app);
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
 
 // Allowed production & development origins
 const VERIFIED_PRODUCTION_ORIGIN = 'https://client-rho-eosin.vercel.app';
@@ -116,9 +121,11 @@ app.use(
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 
+app.use(compression({ threshold: 1024 }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
+app.use('/api', generalLimiter);
 
 // Health Check & Root
 app.get('/health', (req, res) => {

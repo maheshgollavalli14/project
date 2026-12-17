@@ -6,6 +6,71 @@ import crypto from 'crypto';
 import { logger } from '../../utils/logger.js';
 import { SubmissionStatus } from '@prisma/client';
 
+class BoundedExecutionQueue {
+  private active = 0;
+  private queue: Array<{
+    resolve: () => void;
+    reject: (err: Error) => void;
+    timer: NodeJS.Timeout;
+  }> = [];
+
+  constructor(
+    private readonly maxConcurrency: number,
+    private readonly maxQueueSize: number = 80,
+    private readonly queueTimeoutMs: number = 20000
+  ) {}
+
+  getStats() {
+    return {
+      active: this.active,
+      queued: this.queue.length,
+      maxConcurrency: this.maxConcurrency,
+    };
+  }
+
+  acquire(): Promise<void> {
+    if (this.active < this.maxConcurrency) {
+      this.active++;
+      return Promise.resolve();
+    }
+
+    if (this.queue.length >= this.maxQueueSize) {
+      const err: any = new Error('Code execution queue is currently full. Please retry in a few seconds.');
+      err.statusCode = 503;
+      err.code = 'EXECUTION_QUEUE_BUSY';
+      return Promise.reject(err);
+    }
+
+    return new Promise((resolve, reject) => {
+      const entry = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const idx = this.queue.indexOf(entry);
+          if (idx !== -1) {
+            this.queue.splice(idx, 1);
+          }
+          const err: any = new Error('Timed out waiting for an available execution worker. Please retry.');
+          err.statusCode = 503;
+          err.code = 'EXECUTION_QUEUE_TIMEOUT';
+          reject(err);
+        }, this.queueTimeoutMs),
+      };
+      this.queue.push(entry);
+    });
+  }
+
+  release(): void {
+    const next = this.queue.shift();
+    if (next) {
+      clearTimeout(next.timer);
+      next.resolve();
+    } else {
+      this.active = Math.max(0, this.active - 1);
+    }
+  }
+}
+
 export interface TestCaseInput {
   id: string;
   input: string;
@@ -40,6 +105,32 @@ export interface ExecutionResult {
 
 export class IsolatedRunner {
   private static tempBaseDir = path.join(os.tmpdir(), 'codebreak_runner');
+  private static readonly COMPILE_TIMEOUT_MS = 10000;
+  private static readonly maxConcurrency = (() => {
+    const configured = Number(process.env.MAX_CONCURRENT_EXECUTIONS);
+    if (Number.isFinite(configured) && configured >= 1) {
+      return Math.floor(configured);
+    }
+    // Conservative default for 512MB Render containers vs larger local/upgraded nodes
+    return os.totalmem() <= 1024 * 1024 * 1024 ? 2 : Math.min(4, Math.max(2, os.cpus().length));
+  })();
+  private static readonly executionQueue = new BoundedExecutionQueue(IsolatedRunner.maxConcurrency);
+
+  static getQueueStats() {
+    return this.executionQueue.getStats();
+  }
+
+  private static killProcessTree(child: ReturnType<typeof spawn>) {
+    try {
+      if (process.platform === 'win32' && child.pid) {
+        spawn('taskkill', ['/pid', child.pid.toString(), '/f', '/t']);
+      } else {
+        child.kill('SIGKILL');
+      }
+    } catch {
+      // Ignore kill errors
+    }
+  }
 
   private static ensureBaseDir() {
     if (!fs.existsSync(this.tempBaseDir)) {
@@ -69,10 +160,11 @@ export class IsolatedRunner {
       'C:\\Program Files\\Java\\jdk-26.0.1\\bin',
     ];
 
-    for (const dir of candidateDirs) {
-      if (fs.existsSync(dir) && !currentPath.includes(dir)) {
-        currentPath = `${dir};${currentPath}`;
-      }
+    // Prioritize discovered compiler toolchains so matching runtime DLLs resolve first on Windows
+    const priorityDirs = candidateDirs.filter((dir) => fs.existsSync(dir));
+    if (priorityDirs.length > 0) {
+      const pathEntries = currentPath.split(path.delimiter).filter((p) => p && !priorityDirs.includes(p));
+      currentPath = [...priorityDirs, ...pathEntries].join(path.delimiter);
     }
 
     return {
@@ -80,11 +172,17 @@ export class IsolatedRunner {
       PYTHONUNBUFFERED: '1',
       TEMP: os.tmpdir(),
       TMP: os.tmpdir(),
+      ...(process.platform === 'win32'
+        ? {
+            SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+            WINDIR: process.env.WINDIR || 'C:\\Windows',
+          }
+        : {}),
     };
   }
 
   /**
-   * Run code against provided test cases
+   * Run code against provided test cases within bounded concurrency limits
    */
   static async executeCode(
     language: string,
@@ -92,6 +190,7 @@ export class IsolatedRunner {
     testCases: TestCaseInput[],
     timeLimitMs = 3000
   ): Promise<ExecutionResult> {
+    await this.executionQueue.acquire();
     this.ensureBaseDir();
     const runId = crypto.randomUUID();
     const workDir = path.join(this.tempBaseDir, `run_${runId}`);
@@ -170,6 +269,7 @@ export class IsolatedRunner {
         testResults: results,
       };
     } finally {
+      this.executionQueue.release();
       // Clean up workspace completely
       try {
         fs.rmSync(workDir, { recursive: true, force: true });
@@ -254,102 +354,69 @@ export class IsolatedRunner {
     }
   }
 
-  private static async compileJava(workDir: string, sourceFile: string): Promise<{ success: boolean; error?: string }> {
+  private static async runCompilerCommand(
+    cmd: string,
+    args: string[],
+    workDir: string,
+    failPrefix: string,
+    missingCompilerMsg: string
+  ): Promise<{ success: boolean; error?: string }> {
     return new Promise((resolve) => {
-      const fileName = path.basename(sourceFile);
-      const proc = spawn('javac', [fileName], {
+      const proc = spawn(cmd, args, {
         cwd: workDir,
         env: this.getExecutionEnv(),
       });
 
       let stderr = '';
       let stdout = '';
+      let timedOut = false;
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        this.killProcessTree(proc);
+      }, this.COMPILE_TIMEOUT_MS);
+
       proc.stderr.on('data', (d) => {
-        stderr += d.toString();
+        if (stderr.length < 4000) stderr += d.toString();
       });
       proc.stdout.on('data', (d) => {
-        stdout += d.toString();
+        if (stdout.length < 4000) stdout += d.toString();
       });
 
       proc.on('close', (code) => {
-        if (code === 0) {
+        clearTimeout(timer);
+        if (timedOut) {
+          resolve({ success: false, error: `${failPrefix}: Compilation timed out` });
+        } else if (code === 0) {
           resolve({ success: true });
         } else {
-          const err = (stderr || stdout || 'Compilation failed').trim();
+          const err = (stderr || stdout || failPrefix).trim();
           resolve({ success: false, error: err.slice(0, 2000) });
         }
       });
 
       proc.on('error', (err) => {
-        resolve({ success: false, error: `Java compiler not available: ${err.message}` });
+        clearTimeout(timer);
+        resolve({ success: false, error: `${missingCompilerMsg}: ${err.message}` });
       });
     });
+  }
+
+  private static async compileJava(workDir: string, sourceFile: string): Promise<{ success: boolean; error?: string }> {
+    const fileName = path.basename(sourceFile);
+    return this.runCompilerCommand('javac', [fileName], workDir, 'Java Compilation failed', 'Java compiler not available');
   }
 
   private static async compileCpp(workDir: string, sourceFile: string): Promise<{ success: boolean; error?: string }> {
-    return new Promise((resolve) => {
-      const fileName = path.basename(sourceFile);
-      const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
-      const proc = spawn('g++', ['-O2', '-std=c++17', '-o', exeName, fileName], {
-        cwd: workDir,
-        env: this.getExecutionEnv(),
-      });
-
-      let stderr = '';
-      let stdout = '';
-      proc.stderr.on('data', (d) => {
-        stderr += d.toString();
-      });
-      proc.stdout.on('data', (d) => {
-        stdout += d.toString();
-      });
-
-      proc.on('close', (code) => {
-        if (code === 0) {
-          resolve({ success: true });
-        } else {
-          const err = (stderr || stdout || 'C++ compilation failed').trim();
-          resolve({ success: false, error: err.slice(0, 2000) });
-        }
-      });
-
-      proc.on('error', (err) => {
-        resolve({ success: false, error: `C++ compiler (g++) not available: ${err.message}` });
-      });
-    });
+    const fileName = path.basename(sourceFile);
+    const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
+    return this.runCompilerCommand('g++', ['-O2', '-std=c++17', '-o', exeName, fileName], workDir, 'C++ compilation failed', 'C++ compiler (g++) not available');
   }
 
   private static async compileC(workDir: string, sourceFile: string): Promise<{ success: boolean; error?: string }> {
-    return new Promise((resolve) => {
-      const fileName = path.basename(sourceFile);
-      const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
-      const proc = spawn('gcc', ['-O2', '-std=c11', '-o', exeName, fileName], {
-        cwd: workDir,
-        env: this.getExecutionEnv(),
-      });
-
-      let stderr = '';
-      let stdout = '';
-      proc.stderr.on('data', (d) => {
-        stderr += d.toString();
-      });
-      proc.stdout.on('data', (d) => {
-        stdout += d.toString();
-      });
-
-      proc.on('close', (code) => {
-        if (code === 0) {
-          resolve({ success: true });
-        } else {
-          const err = (stderr || stdout || 'C compilation failed').trim();
-          resolve({ success: false, error: err.slice(0, 2000) });
-        }
-      });
-
-      proc.on('error', (err) => {
-        resolve({ success: false, error: `C compiler (gcc) not available: ${err.message}` });
-      });
-    });
+    const fileName = path.basename(sourceFile);
+    const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
+    return this.runCompilerCommand('gcc', ['-O2', '-std=c11', '-o', exeName, fileName], workDir, 'C compilation failed', 'C compiler (gcc) not available');
   }
 
   private static async runSingleTestCase(

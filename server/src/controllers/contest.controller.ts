@@ -6,6 +6,7 @@ import { QualificationService } from '../services/qualification.service.js';
 import { ContestService } from '../services/contest.service.js';
 import { FullscreenTimerService } from '../services/fullscreenTimer.service.js';
 import { orderQuestionsByIds } from '../utils/questionOrder.js';
+import { contestMetaCache, getContestCacheTtlMs } from '../utils/cache.js';
 import { z } from 'zod';
 
 const saveCodeSchema = z.object({
@@ -21,52 +22,65 @@ export class ContestController {
    */
   static async getCurrentContest(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      // 1. Authoritatively synchronize all round statuses with server clock
+      // 1. Authoritatively synchronize round statuses with server clock (throttled, non-broadcasting)
       await TimerService.syncRoundStatuses();
 
-      const contest = await prisma.contest.findFirst({
-        where: {
-          status: { in: ['UPCOMING', 'ACTIVE', 'COMPLETED'] },
-        },
-        include: {
-          rounds: {
-            orderBy: { roundNumber: 'asc' },
-            select: {
-              id: true,
-              roundNumber: true,
-              title: true,
-              description: true,
-              type: true,
-              durationMinutes: true,
-              status: true,
-              startTime: true,
-              endTime: true,
+      const cacheTtl = getContestCacheTtlMs();
+      let contest: any = cacheTtl > 0 ? contestMetaCache.get('active_contest_meta') : undefined;
+      if (!contest) {
+        contest = await prisma.contest.findFirst({
+          where: {
+            status: { in: ['UPCOMING', 'ACTIVE', 'COMPLETED'] },
+          },
+          include: {
+            rounds: {
+              orderBy: { roundNumber: 'asc' },
+              select: {
+                id: true,
+                roundNumber: true,
+                title: true,
+                description: true,
+                type: true,
+                durationMinutes: true,
+                status: true,
+                startTime: true,
+                endTime: true,
+              },
             },
           },
-        },
-      });
+        });
+        if (contest && cacheTtl > 0) {
+          contestMetaCache.set('active_contest_meta', contest, cacheTtl);
+        }
+      }
 
       if (!contest) {
         res.status(404).json({ success: false, message: 'No contest found', code: 'NOT_FOUND' });
         return;
       }
 
-      // Check participant qualification status for Round 3
+      // Check participant qualification status and round progress in parallel
       let userQualification: any = null;
+      const participantProgressMap = new Map<string, any>();
       if (req.user) {
-        const access = await QualificationService.canUserAccessRound(
-          3,
-          contest.id,
-          req.user.userId,
-          req.user.role
-        );
-
-        const userScore = await prisma.score.findFirst({
-          where: {
-            contestId: contest.id,
-            userId: req.user.userId,
-          },
-        });
+        const [access, userScore, progressList] = await Promise.all([
+          QualificationService.canUserAccessRound(
+            3,
+            contest.id,
+            req.user.userId,
+            req.user.role
+          ),
+          prisma.score.findFirst({
+            where: {
+              contestId: contest.id,
+              userId: req.user.userId,
+            },
+          }),
+          prisma.participantRoundProgress.findMany({
+            where: { userId: req.user.userId },
+            select: { roundId: true, status: true },
+          }),
+        ]);
 
         userQualification = {
           isQualified: userScore?.isQualified ?? false,
@@ -74,21 +88,14 @@ export class ContestController {
           reason: access.reason || null,
           cutoff: access.cutoff || contest.qualificationCutoff || 20,
         };
-      }
 
-      // Fetch participant round progress for this user
-      const participantProgressMap = new Map<string, any>();
-      if (req.user?.userId) {
-        const progressList = await prisma.participantRoundProgress.findMany({
-          where: { userId: req.user.userId },
-        });
         for (const p of progressList) {
           participantProgressMap.set(p.roundId, p);
         }
       }
 
       // Compute server remaining seconds and arena status for each round
-      const roundsWithTime = contest.rounds.map((r) => {
+      const roundsWithTime = contest.rounds.map((r: any) => {
         const prog = participantProgressMap.get(r.id);
         const isLocked = prog?.status === 'SUBMITTED' || prog?.status === 'LOCKED';
         const isArenaOpen = r.status === 'ACTIVE' && !isLocked && (
@@ -129,53 +136,61 @@ export class ContestController {
       const id = req.params.id as string;
       const userId = req.user?.userId;
 
-      // 1. Authoritatively synchronize all round statuses with server clock
+      // 1. Authoritatively synchronize round statuses with server clock (throttled, non-broadcasting)
       await TimerService.syncRoundStatuses();
 
-      const round = await prisma.contestRound.findUnique({
-        where: { id },
-        include: {
-          questions: {
-            where: { isPublished: true },
-            orderBy: { orderNumber: 'asc' },
-            select: {
-              id: true,
-              roundId: true,
-              orderNumber: true,
-              title: true,
-              description: true,
-              type: true,
-              difficulty: true,
-              points: true,
-              timeLimitMs: true,
-              memoryLimitMb: true,
-              initialCode: true,
-              expectedOutput: true,
-              constraints: true,
-              allowedLanguages: true,
-              options: {
-                orderBy: { orderNumber: 'asc' },
-                select: {
-                  id: true,
-                  text: true,
-                  orderNumber: true,
-                  // Do NOT expose isCorrect or explanation to participants!
+      const cacheTtl = getContestCacheTtlMs();
+      const roundCacheKey = `round_meta:${id}`;
+      let round = cacheTtl > 0 ? contestMetaCache.get(roundCacheKey) : undefined;
+      if (!round) {
+        round = await prisma.contestRound.findUnique({
+          where: { id },
+          include: {
+            questions: {
+              where: { isPublished: true },
+              orderBy: { orderNumber: 'asc' },
+              select: {
+                id: true,
+                roundId: true,
+                orderNumber: true,
+                title: true,
+                description: true,
+                type: true,
+                difficulty: true,
+                points: true,
+                timeLimitMs: true,
+                memoryLimitMb: true,
+                initialCode: true,
+                expectedOutput: true,
+                constraints: true,
+                allowedLanguages: true,
+                options: {
+                  orderBy: { orderNumber: 'asc' },
+                  select: {
+                    id: true,
+                    text: true,
+                    orderNumber: true,
+                    // Do NOT expose isCorrect or explanation to participants!
+                  },
                 },
-              },
-              testCases: {
-                where: { isPublic: true }, // Only sample test cases!
-                select: {
-                  id: true,
-                  input: true,
-                  expectedOutput: true,
-                  isPublic: true,
-                  weight: true,
+                testCases: {
+                  where: { isPublic: true }, // Only sample test cases!
+                  select: {
+                    id: true,
+                    input: true,
+                    expectedOutput: true,
+                    isPublic: true,
+                    weight: true,
+                  },
                 },
               },
             },
           },
-        },
-      });
+        });
+        if (round && cacheTtl > 0) {
+          contestMetaCache.set(roundCacheKey, round, cacheTtl);
+        }
+      }
 
       if (!round) {
         res.status(404).json({ success: false, message: 'Round not found', code: 'NOT_FOUND' });
@@ -269,14 +284,25 @@ export class ContestController {
         );
       }
 
-      // Fetch saved codes/answers for this user
-      const savedCodes = await prisma.savedCode.findMany({
-        where: {
-          question: { roundId: round.id },
-          userId: userId!,
-        },
-        orderBy: { updatedAt: 'desc' },
-      });
+      // Fetch saved codes/answers and fullscreen exit count in parallel
+      const [savedCodes, fullscreenExitCount] = await Promise.all([
+        prisma.savedCode.findMany({
+          where: {
+            question: { roundId: round.id },
+            userId: userId!,
+          },
+          orderBy: { updatedAt: 'desc' },
+        }),
+        userId
+          ? prisma.violation.count({
+              where: {
+                userId,
+                roundId: round.id,
+                type: 'FULLSCREEN_EXIT',
+              },
+            })
+          : Promise.resolve(0),
+      ]);
 
       const savedMap = new Map();
       for (const s of savedCodes) {
@@ -306,17 +332,6 @@ export class ContestController {
       const questionsWithState = participantQuestionOrder
         ? orderQuestionsByIds(rawQuestionsWithState, participantQuestionOrder)
         : rawQuestionsWithState;
-
-      // Authoritative count of fullscreen exits for this user in this round
-      const fullscreenExitCount = userId
-        ? await prisma.violation.count({
-            where: {
-              userId,
-              roundId: round.id,
-              type: 'FULLSCREEN_EXIT',
-            },
-          })
-        : 0;
 
       const activeCountdown = userId
         ? FullscreenTimerService.getActiveCountdown(userId, round.id)
@@ -349,10 +364,18 @@ export class ContestController {
       const questionId = req.params.id as string;
       const userId = req.user!.userId;
 
-      const question = await prisma.question.findUnique({
-        where: { id: questionId },
-        select: { id: true, roundId: true },
-      });
+      const cacheTtl = getContestCacheTtlMs();
+      const qCacheKey = `q_round:${questionId}`;
+      let question = cacheTtl > 0 ? contestMetaCache.get(qCacheKey) : undefined;
+      if (!question) {
+        question = await prisma.question.findUnique({
+          where: { id: questionId },
+          select: { id: true, roundId: true },
+        });
+        if (question && cacheTtl > 0) {
+          contestMetaCache.set(qCacheKey, question, cacheTtl);
+        }
+      }
 
       if (!question) {
         res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });

@@ -1,9 +1,10 @@
-import bcrypt from 'bcryptjs';
 import { prisma } from '../config/db.js';
 import { signToken } from '../utils/jwt.js';
 import { Role, PaymentStatus, ViolationType, Severity } from '@prisma/client';
 import { z } from 'zod';
 import { registerIndividualSchema, loginSchema } from '../validators/auth.validator.js';
+import { invalidateAuthSession, invalidateAuthUser } from '../utils/cache.js';
+import { hashPassword, verifyPassword } from '../utils/passwordHash.js';
 
 function generateRandomNumber(length = 4): string {
   return Math.floor(Math.pow(10, length - 1) + Math.random() * (Math.pow(10, length) - Math.pow(10, length - 1) - 1)).toString();
@@ -27,7 +28,7 @@ export class AuthService {
       throw error;
     }
 
-    const passwordHash = await bcrypt.hash(input.password, 10);
+    const passwordHash = await hashPassword(input.password, 10);
     const participantId = `CB-IND-${generateRandomNumber(4)}`;
 
     const { user, session } = await prisma.$transaction(async (tx) => {
@@ -112,7 +113,7 @@ export class AuthService {
       throw error;
     }
 
-    const isMatch = await bcrypt.compare(input.password, user.passwordHash);
+    const isMatch = await verifyPassword(input.password, user.passwordHash);
     if (!isMatch) {
       const error: any = new Error('Invalid email or password.');
       error.statusCode = 401;
@@ -120,26 +121,26 @@ export class AuthService {
       throw error;
     }
 
-    // Check for concurrent active session
-    // Auto-deactivate any sessions that have reached expiresAt
-    await prisma.userSession.updateMany({
-      where: {
-        userId: user.id,
-        isActive: true,
-        expiresAt: { lte: new Date() },
-      },
-      data: { isActive: false, revokedAt: new Date() },
-    });
-
-    // Find any ongoing active session
-    const activeSession = await prisma.userSession.findFirst({
+    // Check for concurrent active session (skip write unless an expired active session exists)
+    const now = new Date();
+    const openSessions = await prisma.userSession.findMany({
       where: {
         userId: user.id,
         isActive: true,
         revokedAt: null,
-        expiresAt: { gt: new Date() },
       },
+      select: { id: true, expiresAt: true },
     });
+
+    const expiredIds = openSessions.filter((s) => s.expiresAt <= now).map((s) => s.id);
+    if (expiredIds.length > 0) {
+      await prisma.userSession.updateMany({
+        where: { id: { in: expiredIds } },
+        data: { isActive: false, revokedAt: now },
+      });
+    }
+
+    const activeSession = openSessions.find((s) => s.expiresAt > now);
 
     if (activeSession) {
       // Find active contest or recent contest to link security violation
@@ -223,6 +224,7 @@ export class AuthService {
   }
 
   static async invalidateSession(sessionId: string) {
+    invalidateAuthSession(sessionId);
     return prisma.userSession.updateMany({
       where: {
         id: sessionId,
@@ -233,6 +235,7 @@ export class AuthService {
   }
 
   static async invalidateUserActiveSessions(userId: string) {
+    invalidateAuthUser(userId);
     return prisma.userSession.updateMany({
       where: {
         userId,

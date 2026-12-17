@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { api } from '../../services/api.js';
 import { useAuthStore } from '../../stores/authStore.js';
 import { useContestStore } from '../../stores/contestStore.js';
@@ -31,6 +31,7 @@ export const Round1: React.FC = () => {
   const [isFinalModalOpen, setIsFinalModalOpen] = useState(false);
   const [isFinalSubmitting, setIsFinalSubmitting] = useState(false);
   const [submissionFeedback, setSubmissionFeedback] = useState<any>(null);
+  const lastSavedRef = useRef<Map<string, string>>(new Map());
   const [accessError, setAccessError] = useState<{
     code: string;
     message: string;
@@ -56,6 +57,16 @@ export const Round1: React.FC = () => {
                 setQuestions(qList);
 
                 if (qList.length > 0) {
+                  qList.forEach((q: Question) => {
+                    lastSavedRef.current.set(
+                      q.id,
+                      JSON.stringify({
+                        code: q.savedState?.code || q.initialCode || '',
+                        selectedOptionId: q.savedState?.selectedOptionId || null,
+                        markedForReview: Boolean(q.savedState?.markedForReview),
+                      })
+                    );
+                  });
                   const first = qList[0];
                   setSelectedOption(first.savedState?.selectedOptionId || null);
                   setCurrentCode(first.savedState?.code || first.initialCode || '');
@@ -81,16 +92,26 @@ export const Round1: React.FC = () => {
 
   const currentQ = questions[currentIndex];
 
-  // Debounced autosave effect while typing or selecting
+  // Debounced autosave effect while typing or selecting (skips duplicate unchanged payloads)
   useEffect(() => {
     if (!currentQ) return;
+    const payload = {
+      code: currentCode,
+      selectedOptionId: selectedOption,
+      markedForReview: isMarked,
+    };
+    const serialized = JSON.stringify(payload);
+    if (lastSavedRef.current.get(currentQ.id) === serialized) return;
+
     const timer = setTimeout(() => {
-      api.post(`/api/questions/${currentQ.id}/save`, {
-        code: currentCode,
-        selectedOptionId: selectedOption,
-        markedForReview: isMarked,
-      }).catch(() => {});
-    }, 1500);
+      if (lastSavedRef.current.get(currentQ.id) === serialized) return;
+      api
+        .post(`/api/questions/${currentQ.id}/save`, payload)
+        .then(() => {
+          lastSavedRef.current.set(currentQ.id, serialized);
+        })
+        .catch(() => {});
+    }, 2000);
 
     return () => clearTimeout(timer);
   }, [currentCode, selectedOption, isMarked, currentQ?.id]);
@@ -98,22 +119,29 @@ export const Round1: React.FC = () => {
   const handleSelectQuestion = (idx: number) => {
     if (idx === currentIndex) return;
 
-    // 1. Save current question state before switching to prevent code mixing
+    // 1. Save current question state before switching only if modified
     if (currentQ) {
-      const updated = [...questions];
-      updated[currentIndex].savedState = {
-        questionId: currentQ.id,
+      const payload = {
         code: currentCode,
         selectedOptionId: selectedOption,
         markedForReview: isMarked,
       };
+      const serialized = JSON.stringify(payload);
+      const updated = [...questions];
+      updated[currentIndex].savedState = {
+        questionId: currentQ.id,
+        ...payload,
+      };
       setQuestions(updated);
 
-      api.post(`/api/questions/${currentQ.id}/save`, {
-        code: currentCode,
-        selectedOptionId: selectedOption,
-        markedForReview: isMarked,
-      }).catch(() => {});
+      if (lastSavedRef.current.get(currentQ.id) !== serialized) {
+        api
+          .post(`/api/questions/${currentQ.id}/save`, payload)
+          .then(() => {
+            lastSavedRef.current.set(currentQ.id, serialized);
+          })
+          .catch(() => {});
+      }
     }
 
     // 2. Switch to target question and load only its isolated code/state

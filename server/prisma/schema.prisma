@@ -194,6 +194,7 @@ model Question {
   savedCodes       SavedCode[]
 
   @@index([roundId])
+  @@index([roundId, isPublished, orderNumber])
 }
 
 model QuestionOption {
@@ -245,6 +246,7 @@ model Submission {
 
   @@index([userId])
   @@index([questionId])
+  @@index([roundId, userId])
 }
 
 model SavedCode {
@@ -360,6 +362,7 @@ model UserSession {
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, isActive])
+  @@index([userId, isActive, revokedAt])
   @@index([sessionToken])
 }
 

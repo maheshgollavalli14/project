@@ -8,18 +8,22 @@ export class ScoringService {
   static async updateRoundScore(
     contestId: string,
     roundId: string,
-    userId: string
+    userId: string,
+    knownRoundStartTime?: Date | null
   ) {
     if (!userId) return null;
 
-    // Get all submissions for this user in this round
+    // Fetch minimal fields needed for scoring (no unused question join)
     const submissions = await prisma.submission.findMany({
       where: {
         roundId,
         userId,
       },
-      include: {
-        question: true,
+      select: {
+        questionId: true,
+        status: true,
+        score: true,
+        createdAt: true,
       },
       orderBy: {
         createdAt: 'asc',
@@ -54,11 +58,15 @@ export class ScoringService {
     let solvedCount = 0;
     let penaltySeconds = 0;
 
-    // Fetch round start time for penalty calculation
-    const round = await prisma.contestRound.findUnique({
-      where: { id: roundId },
-    });
-    const roundStartTime = round?.startTime ? new Date(round.startTime).getTime() : Date.now();
+    let roundStartDate = knownRoundStartTime;
+    if (roundStartDate === undefined) {
+      const round = await prisma.contestRound.findUnique({
+        where: { id: roundId },
+        select: { startTime: true },
+      });
+      roundStartDate = round?.startTime ?? null;
+    }
+    const roundStartTime = roundStartDate ? new Date(roundStartDate).getTime() : Date.now();
 
     for (const [, stats] of bestPerQuestion) {
       totalPoints += stats.score;

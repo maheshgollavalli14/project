@@ -7,6 +7,7 @@ import { RoundStatus } from '@prisma/client';
 import { logger } from '../utils/logger.js';
 import { z } from 'zod';
 import { getRound1Templates, getRound2Templates, getRound3Templates } from '../utils/roundTemplates.js';
+import { invalidateContestCache } from '../utils/cache.js';
 
 export class AdminController {
   /**
@@ -223,6 +224,8 @@ export class AdminController {
         },
       });
 
+      invalidateContestCache();
+
       res.status(201).json({
         success: true,
         message: 'Question created successfully',
@@ -257,6 +260,8 @@ export class AdminController {
         },
       });
 
+      invalidateContestCache();
+
       res.status(200).json({
         success: true,
         message: 'Question updated successfully',
@@ -274,6 +279,7 @@ export class AdminController {
     try {
       const id = req.params.id as string;
       await prisma.question.delete({ where: { id } });
+      invalidateContestCache();
 
       res.status(200).json({
         success: true,
@@ -372,6 +378,8 @@ export class AdminController {
         },
       });
 
+      invalidateContestCache();
+
       res.status(200).json({
         success: true,
         message: `Successfully seeded ${createdCount} questions for Round ${num}.`,
@@ -412,6 +420,9 @@ export class AdminController {
           metadata: JSON.stringify({ durationMinutes: duration, endTime }),
         },
       });
+
+      invalidateContestCache();
+      await TimerService.syncRoundStatuses({ force: true });
 
       logger.contest(`Admin started round ${round.roundNumber}`, 'AdminController', {
         roundId: round.id,
@@ -457,6 +468,8 @@ export class AdminController {
 
         return r;
       });
+
+      invalidateContestCache();
 
       res.status(200).json({
         success: true,
@@ -542,7 +555,8 @@ export class AdminController {
       });
 
       // Synchronize all round statuses authoritatively across server
-      await TimerService.syncRoundStatuses();
+      invalidateContestCache();
+      await TimerService.syncRoundStatuses({ force: true });
 
       const updatedRound = await prisma.contestRound.findUnique({ where: { id: roundId } });
 
@@ -616,7 +630,8 @@ export class AdminController {
         updatedRounds.push(r);
       }
 
-      await TimerService.syncRoundStatuses();
+      invalidateContestCache();
+      await TimerService.syncRoundStatuses({ force: true });
 
       res.status(200).json({
         success: true,
@@ -641,6 +656,7 @@ export class AdminController {
         count,
         req.user!.email
       );
+      invalidateContestCache();
 
       res.status(200).json({
         success: true,

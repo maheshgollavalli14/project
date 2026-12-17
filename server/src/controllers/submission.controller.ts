@@ -5,6 +5,7 @@ import { TimerService } from '../services/timer.service.js';
 import { IsolatedRunner } from '../services/execution/isolatedRunner.js';
 import { ScoringService } from '../services/scoring.service.js';
 import { QualificationService } from '../services/qualification.service.js';
+import { contestMetaCache, getContestCacheTtlMs } from '../utils/cache.js';
 import { z } from 'zod';
 import { logger } from '../utils/logger.js';
 
@@ -111,14 +112,22 @@ export class SubmissionController {
       const userId = req.user!.userId;
       const validated = submitSchema.parse(req.body);
 
-      const question: any = await prisma.question.findUnique({
-        where: { id: questionId },
-        include: {
-          round: true,
-          options: true,
-          testCases: true,
-        },
-      });
+      const cacheTtl = getContestCacheTtlMs();
+      const fullQKey = `q_full:${questionId}`;
+      let question: any = cacheTtl > 0 ? contestMetaCache.get(fullQKey) : undefined;
+      if (!question) {
+        question = await prisma.question.findUnique({
+          where: { id: questionId },
+          include: {
+            round: true,
+            options: true,
+            testCases: true,
+          },
+        });
+        if (question && cacheTtl > 0) {
+          contestMetaCache.set(fullQKey, question, cacheTtl);
+        }
+      }
 
       if (!question) {
         res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });
@@ -271,7 +280,8 @@ export class SubmissionController {
       await ScoringService.updateRoundScore(
         question.round.contestId,
         question.roundId,
-        userId
+        userId,
+        question.round.startTime
       );
 
       logger.contest('Submission evaluated', 'SubmissionController', {

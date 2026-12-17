@@ -1,4 +1,5 @@
 import { io, Socket } from 'socket.io-client';
+import { useContestStore } from '../stores/contestStore.js';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 
@@ -18,6 +19,21 @@ export function getSocket(): Socket {
 
     socket.on('connect', () => {
       console.log('⚡ Socket connected to CODEBREAK real-time engine');
+      const activeContestId = useContestStore.getState().contest?.id;
+      if (activeContestId) {
+        socket?.emit('contest:join', { contestId: activeContestId });
+      } else {
+        socket?.emit('contest:sync-timer');
+      }
+    });
+
+    socket.on('contest:time-update', (payload: { roundId?: string; remainingSeconds?: number }) => {
+      if (typeof payload?.remainingSeconds === 'number') {
+        const state = useContestStore.getState();
+        if (!state.activeRound || !payload.roundId || state.activeRound.id === payload.roundId) {
+          state.setRemainingSeconds(payload.remainingSeconds);
+        }
+      }
     });
 
     socket.on('disconnect', (reason) => {
