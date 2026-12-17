@@ -12,6 +12,7 @@ import { generalLimiter } from './middleware/rateLimiter.js';
 import { registerSocketHandlers } from './sockets/index.js';
 import { TimerService } from './services/timer.service.js';
 import { prisma } from './config/db.js';
+import { runStagingExecutionVerification } from './utils/compilerDiagnostics.js';
 
 // Route imports
 import authRoutes from './routes/auth.routes.js';
@@ -127,40 +128,51 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
 app.use('/api', generalLimiter);
 
+const isIsolatedStagingMode = process.env.STAGING_ISOLATED_MODE === 'true';
+
 // Health Check & Root
 app.get('/health', (req, res) => {
   res.status(200).json({
     status: 'HEALTHY',
-    service: 'CODEBREAK API',
+    service: isIsolatedStagingMode ? 'CODEBREAK STAGING VERIFY' : 'CODEBREAK API',
     timestamp: new Date().toISOString(),
   });
 });
 
-app.get('/', (req, res) => {
-  res.status(200).json({
-    status: 'HEALTHY',
-    service: 'CODEBREAK API',
-    timestamp: new Date().toISOString(),
+if (isIsolatedStagingMode) {
+  // Keep isolated staging verification locked down so no unauthenticated API/contest routes are exposed
+  app.use((req, res) => {
+    res.status(403).json({ success: false, message: 'Staging verification container only' });
   });
-});
+} else {
+  app.get('/', (req, res) => {
+    res.status(200).json({
+      status: 'HEALTHY',
+      service: 'CODEBREAK API',
+      timestamp: new Date().toISOString(),
+    });
+  });
 
-// API Routes
-app.use('/api/auth', authRoutes);
-app.use('/api/contests', contestRoutes);
-app.use('/api/rounds', contestRoutes);
-app.use('/api', contestRoutes);
-app.use('/api', submissionRoutes);
-app.use('/api/leaderboard', leaderboardRoutes);
-app.use('/api/violations', violationRoutes);
-app.use('/api/payments', paymentRoutes);
-app.use('/api/admin', adminRoutes);
+  // API Routes
+  app.use('/api/auth', authRoutes);
+  app.use('/api/contests', contestRoutes);
+  app.use('/api/rounds', contestRoutes);
+  app.use('/api', contestRoutes);
+  app.use('/api', submissionRoutes);
+  app.use('/api/leaderboard', leaderboardRoutes);
+  app.use('/api/violations', violationRoutes);
+  app.use('/api/payments', paymentRoutes);
+  app.use('/api/admin', adminRoutes);
+}
 
 // Error Handling Middleware
 app.use(errorHandler);
 
 // Initialize Real-time Sockets & Authoritative Server Timer
-registerSocketHandlers(io);
-TimerService.initialize(io);
+if (!isIsolatedStagingMode) {
+  registerSocketHandlers(io);
+  TimerService.initialize(io);
+}
 
 // Start HTTP & Socket server
 if (process.env.NODE_ENV !== 'test') {
@@ -170,7 +182,16 @@ if (process.env.NODE_ENV !== 'test') {
       port: PORT,
       nodeEnv: env.NODE_ENV,
       clientUrl: env.CLIENT_URL,
+      stagingIsolatedMode: isIsolatedStagingMode,
     });
+
+    if (isIsolatedStagingMode) {
+      runStagingExecutionVerification().catch((err) => {
+        logger.error('[StagingVerify] Verification run failed', 'StagingVerify', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
   });
 
   // Graceful shutdown handling for Render / Container orchestrators

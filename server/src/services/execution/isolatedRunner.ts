@@ -182,6 +182,39 @@ export class IsolatedRunner {
   }
 
   /**
+   * Resolve platform-appropriate Python executable:
+   * - Windows: `python` (avoids Windows Store `python3.exe` alias)
+   * - Linux / POSIX: prefer `python3`, falling back to `python`
+   */
+  static resolvePythonCommand(
+    platform: NodeJS.Platform = process.platform,
+    pathEnv: string = process.env.PATH || '',
+    hasExecutable: (dir: string, bin: string) => boolean = (dir, bin) => {
+      try {
+        const candidate = platform === 'win32' ? path.win32.join(dir, bin) : path.posix.join(dir, bin);
+        return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    }
+  ): string {
+    if (platform === 'win32') {
+      return 'python';
+    }
+
+    const delimiter = ':';
+    const dirs = pathEnv.split(delimiter).filter(Boolean);
+    if (dirs.some((dir) => hasExecutable(dir, 'python3'))) {
+      return 'python3';
+    }
+    if (dirs.some((dir) => hasExecutable(dir, 'python'))) {
+      return 'python';
+    }
+
+    return 'python3';
+  }
+
+  /**
    * Run code against provided test cases within bounded concurrency limits
    */
   static async executeCode(
@@ -427,10 +460,11 @@ export class IsolatedRunner {
     tc: TestCaseInput,
     timeLimitMs: number
   ): Promise<TestCaseResult> {
-    const startTime = Date.now();
     const normalized = (language || '').toLowerCase().trim();
+    const execEnv = this.getExecutionEnv();
+    const isPython = normalized !== 'java' && normalized !== 'cpp' && normalized !== 'c++' && normalized !== 'c';
 
-    let cmd = 'python';
+    let cmd = isPython ? this.resolvePythonCommand(process.platform, execEnv.PATH) : 'python';
     let args: string[] = [path.basename(sourceFile)];
 
     if (normalized === 'java') {
@@ -449,13 +483,38 @@ export class IsolatedRunner {
       testCaseId: tc.id,
     });
 
+    const firstAttempt = await this.spawnTestCaseProcess(workDir, cmd, args, execEnv, tc, timeLimitMs);
+    if (
+      isPython &&
+      process.platform !== 'win32' &&
+      cmd === 'python3' &&
+      firstAttempt.status === 'RUNTIME_ERROR' &&
+      firstAttempt.errorMessage?.includes('ENOENT')
+    ) {
+      logger.warn('python3 binary not found; falling back to python', 'IsolatedRunner', { testCaseId: tc.id });
+      return this.spawnTestCaseProcess(workDir, 'python', args, execEnv, tc, timeLimitMs);
+    }
+
+    return firstAttempt;
+  }
+
+  private static spawnTestCaseProcess(
+    workDir: string,
+    cmd: string,
+    args: string[],
+    execEnv: Record<string, string>,
+    tc: TestCaseInput,
+    timeLimitMs: number
+  ): Promise<TestCaseResult> {
+    const startTime = Date.now();
+
     return new Promise((resolve) => {
       let isTimedOut = false;
 
       // Spawn with clean environment - NEVER leak database or server secrets
       const child = spawn(cmd, args, {
         cwd: workDir,
-        env: this.getExecutionEnv(),
+        env: execEnv,
       });
 
       let stdout = '';
