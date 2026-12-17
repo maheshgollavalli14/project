@@ -54,6 +54,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       localStorage.removeItem('cb_token');
       localStorage.removeItem('cb_session_id');
       localStorage.removeItem('cb_user');
+      disconnectSocket();
 
       set({
         user: null,
@@ -84,12 +85,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         localStorage.removeItem('cb_token');
         localStorage.removeItem('cb_session_id');
         localStorage.removeItem('cb_user');
+        disconnectSocket();
         set({ user: null, token: null, sessionId: null, isAuthenticated: false, isLoading: false });
       }
     } catch {
       localStorage.removeItem('cb_token');
       localStorage.removeItem('cb_session_id');
       localStorage.removeItem('cb_user');
+      disconnectSocket();
       set({ user: null, token: null, sessionId: null, isAuthenticated: false, isLoading: false });
     }
   },

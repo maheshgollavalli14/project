@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useAuthStore } from '../stores/authStore.js';
+import { useContestStore } from '../stores/contestStore.js';
 import { api } from '../services/api.js';
+import { useContestSocket } from '../services/socket.js';
 import { Contest, ContestRound, Score } from '../types/index.js';
 import { GlassCard } from '../components/ui/GlassCard.js';
 import { StatusBadge } from '../components/ui/StatusBadge.js';
@@ -22,10 +24,14 @@ import { Link } from 'react-router-dom';
 
 export const Dashboard: React.FC = () => {
   const { user } = useAuthStore();
+  const { contest: storeContest, setContest: setStoreContest } = useContestStore();
   const [contest, setContest] = useState<Contest | null>(null);
   const [scores, setScores] = useState<Score[]>([]);
   const [userQualification, setUserQualification] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  const effectiveContest = storeContest || contest;
+  useContestSocket(effectiveContest?.id);
 
   useEffect(() => {
     async function loadDashboardData() {
@@ -37,6 +43,7 @@ export const Dashboard: React.FC = () => {
 
         if (contestRes.success && contestRes.data?.contest) {
           setContest(contestRes.data.contest);
+          setStoreContest(contestRes.data.contest);
           if (contestRes.data.userQualification) {
             setUserQualification(contestRes.data.userQualification);
           }
@@ -49,9 +56,9 @@ export const Dashboard: React.FC = () => {
     }
 
     loadDashboardData();
-  }, []);
+  }, [setStoreContest]);
 
-  const activeRound = contest?.rounds?.find((r) => r.status === 'ACTIVE' && !r.isFinalized && !(r as any).isLocked) || contest?.rounds?.find((r) => r.status === 'ACTIVE');
+  const activeRound = effectiveContest?.rounds?.find((r) => r.status === 'ACTIVE' && !r.isFinalized && !(r as any).isLocked) || effectiveContest?.rounds?.find((r) => r.status === 'ACTIVE');
   const isAdmin = user?.role === 'ADMIN';
 
   // Can the current user enter Round 3?
@@ -188,7 +195,7 @@ export const Dashboard: React.FC = () => {
         </h2>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {contest?.rounds?.map((r) => {
+          {effectiveContest?.rounds?.map((r) => {
             const isRoundActive = r.status === 'ACTIVE';
             const isRoundCompleted = r.status === 'COMPLETED';
             const isRoundUpcoming = r.status === 'UPCOMING';

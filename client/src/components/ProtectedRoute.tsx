@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore.js';
+import { disconnectSocket } from '../services/socket.js';
 import { RefreshCw } from 'lucide-react';
 
 export const ProtectedRoute: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
@@ -10,6 +11,12 @@ export const ProtectedRoute: React.FC<{ children?: React.ReactNode }> = ({ child
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated) {
+      disconnectSocket();
+    }
+  }, [isLoading, isAuthenticated]);
 
   if (isLoading) {
     return (

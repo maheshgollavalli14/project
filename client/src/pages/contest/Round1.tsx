@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { api } from '../../services/api.js';
+import { useContestSocket } from '../../services/socket.js';
 import { useAuthStore } from '../../stores/authStore.js';
 import { useContestStore } from '../../stores/contestStore.js';
 import { Question, ContestRound } from '../../types/index.js';
@@ -18,7 +19,7 @@ import { FinalSubmitModal } from '../../components/FinalSubmitModal.js';
 export const Round1: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { setActiveRound, setRemainingSeconds } = useContestStore();
+  const { contest, setContest, setActiveRound, setRemainingSeconds } = useContestStore();
 
   const [round, setRound] = useState<ContestRound | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -39,12 +40,21 @@ export const Round1: React.FC = () => {
     endTime?: string;
   } | null>(null);
 
+  useContestSocket(round?.contestId || contest?.id);
+
+  useEffect(() => {
+    return () => {
+      setActiveRound(null);
+    };
+  }, [setActiveRound]);
+
   // Load Round 1 questions
   useEffect(() => {
     async function loadRound() {
       try {
         const contestRes = await api.get('/api/contests/current');
         if (contestRes.success && contestRes.data?.contest?.rounds) {
+          setContest(contestRes.data.contest);
           const r1 = contestRes.data.contest.rounds.find((r: any) => r.roundNumber === 1);
           if (r1) {
             try {
