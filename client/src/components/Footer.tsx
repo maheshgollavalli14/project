@@ -45,7 +45,7 @@ export const Footer: React.FC = () => {
               <Award className="w-3.5 h-3.5 text-purple-400" /> 3 Dynamic Rounds
             </h4>
             <ul className="space-y-2 text-xs text-slate-400">
-              <li><span className="text-purple-300 font-semibold">Round 1:</span> MCQs & Code Logic</li>
+              <li><span className="text-purple-300 font-semibold">Round 1:</span> Multi-Language Optimization</li>
               <li><span className="text-purple-300 font-semibold">Round 2:</span> Jumbled Code & Debugging</li>
               <li><span className="text-purple-300 font-semibold">Round 3:</span> Grand Competitive Finale</li>
               <li className="pt-2 text-[11px] text-slate-500">Real-time anti-cheat security active</li>

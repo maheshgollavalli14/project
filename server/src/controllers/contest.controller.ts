@@ -7,6 +7,12 @@ import { ContestService } from '../services/contest.service.js';
 import { FullscreenTimerService } from '../services/fullscreenTimer.service.js';
 import { orderQuestionsByIds } from '../utils/questionOrder.js';
 import { contestMetaCache, getContestCacheTtlMs } from '../utils/cache.js';
+import {
+  extractStarterCodes,
+  normalizeLanguage,
+  parseAllowedLanguages,
+  parseHintsConfig,
+} from '../utils/optimizationLanguages.js';
 import { z } from 'zod';
 
 const saveCodeSchema = z.object({
@@ -163,6 +169,15 @@ export class ContestController {
                 initialCode: true,
                 expectedOutput: true,
                 constraints: true,
+                inputFormat: true,
+                outputFormat: true,
+                initialTimeComplexity: true,
+                targetTimeComplexity: true,
+                initialSpaceComplexity: true,
+                targetSpaceComplexity: true,
+                starterCodes: true,
+                hints: true,
+                optimizationConfig: true,
                 allowedLanguages: true,
                 options: {
                   orderBy: { orderNumber: 'asc' },
@@ -284,8 +299,8 @@ export class ContestController {
         );
       }
 
-      // Fetch saved codes/answers and fullscreen exit count in parallel
-      const [savedCodes, fullscreenExitCount] = await Promise.all([
+      // Fetch saved codes/answers, multi-language drafts, hint usages, question submissions, and fullscreen exit count in parallel
+      const [savedCodes, languageDrafts, hintUsages, roundSubmissions, fullscreenExitCount] = await Promise.all([
         prisma.savedCode.findMany({
           where: {
             question: { roundId: round.id },
@@ -293,6 +308,33 @@ export class ContestController {
           },
           orderBy: { updatedAt: 'desc' },
         }),
+        userId
+          ? prisma.questionLanguageDraft.findMany({
+              where: {
+                userId,
+                question: { roundId: round.id },
+              },
+            })
+          : Promise.resolve([]),
+        userId
+          ? prisma.questionHintUsage.findMany({
+              where: {
+                userId,
+                question: { roundId: round.id },
+              },
+              orderBy: { hintOrder: 'asc' },
+            })
+          : Promise.resolve([]),
+        userId
+          ? prisma.submission.findMany({
+              where: {
+                userId,
+                roundId: round.id,
+              },
+              select: { questionId: true, language: true, createdAt: true },
+              orderBy: { createdAt: 'desc' },
+            })
+          : Promise.resolve([]),
         userId
           ? prisma.violation.count({
               where: {
@@ -311,19 +353,75 @@ export class ContestController {
         }
       }
 
+      const draftsByQuestion = new Map<string, Record<string, string>>();
+      for (const d of languageDrafts) {
+        const existing = draftsByQuestion.get(d.questionId) || {};
+        existing[d.language] = d.code;
+        draftsByQuestion.set(d.questionId, existing);
+      }
+
+      const hintsByQuestion = new Map<string, Map<number, number>>();
+      for (const h of hintUsages) {
+        const map = hintsByQuestion.get(h.questionId) || new Map<number, number>();
+        map.set(h.hintOrder, h.penaltyApplied);
+        hintsByQuestion.set(h.questionId, map);
+      }
+
+      const submittedByQuestion = new Map<string, { language: string }>();
+      for (const sub of roundSubmissions) {
+        if (!submittedByQuestion.has(sub.questionId)) {
+          submittedByQuestion.set(sub.questionId, { language: sub.language });
+        }
+      }
+
       const isAdmin = req.user?.role === 'ADMIN';
 
       // Attach saved states
       const rawQuestionsWithState = (round.questions as any[]).map((q: any) => {
         const saved = savedMap.get(q.id);
+        const allowedLanguageList = parseAllowedLanguages(q.allowedLanguages);
+        const scopedStarterCodes = extractStarterCodes(q.starterCodes, q.initialCode, allowedLanguageList);
+        const qDrafts = draftsByQuestion.get(q.id) || {};
+        const qHintMap = hintsByQuestion.get(q.id) || new Map<number, number>();
+        const parsedHints = parseHintsConfig(q.hints);
+        const qSubmission = submittedByQuestion.get(q.id);
+        const isOptimization = q.type === 'OPTIMIZATION';
+        const isQuestionSubmitted = Boolean(isOptimization && qSubmission);
 
-        // For non-admin participants, NEVER expose expectedOutput on coding/debugging/jumbled questions or Round 2
-        const isSolutionExposedType = round.roundNumber === 2 || q.type === 'DEBUGGING' || q.type === 'JUMBLED' || q.type === 'CODING';
+        const participantHints = parsedHints.map((h) => {
+          const unlocked = isAdmin || qHintMap.has(h.order);
+          return {
+            order: h.order,
+            penalty: h.penalty,
+            unlocked,
+            text: unlocked ? h.text : null,
+          };
+        });
+
+        let totalHintPenalty = 0;
+        for (const penaltyApplied of qHintMap.values()) {
+          totalHintPenalty += penaltyApplied;
+        }
+
+        // For non-admin participants, NEVER expose expectedOutput on coding/debugging/jumbled/optimization questions or Round 2
+        const isSolutionExposedType =
+          round.roundNumber === 2 ||
+          q.type === 'DEBUGGING' ||
+          q.type === 'JUMBLED' ||
+          q.type === 'CODING' ||
+          q.type === 'OPTIMIZATION';
         const expectedOutput = (!isAdmin && isSolutionExposedType) ? undefined : q.expectedOutput;
 
         return {
           ...q,
           expectedOutput,
+          allowedLanguageList,
+          starterCodes: scopedStarterCodes,
+          languageDrafts: qDrafts,
+          hints: participantHints,
+          totalHintPenalty,
+          isQuestionSubmitted,
+          submittedLanguage: isQuestionSubmitted ? qSubmission?.language || null : null,
           currentLock: null,
           savedState: saved || null,
         };
@@ -365,12 +463,12 @@ export class ContestController {
       const userId = req.user!.userId;
 
       const cacheTtl = getContestCacheTtlMs();
-      const qCacheKey = `q_round:${questionId}`;
+      const qCacheKey = `q_meta:${questionId}`;
       let question = cacheTtl > 0 ? contestMetaCache.get(qCacheKey) : undefined;
       if (!question) {
         question = await prisma.question.findUnique({
           where: { id: questionId },
-          select: { id: true, roundId: true },
+          select: { id: true, roundId: true, type: true, allowedLanguages: true },
         });
         if (question && cacheTtl > 0) {
           contestMetaCache.set(qCacheKey, question, cacheTtl);
@@ -382,16 +480,24 @@ export class ContestController {
         return;
       }
 
-      // Block draft saving if round has already been submitted
+      // Block draft saving if round or optimization question has already been submitted
       if (req.user?.role !== 'ADMIN') {
-        const progress = await prisma.participantRoundProgress.findUnique({
-          where: {
-            userId_roundId: {
-              userId,
-              roundId: question.roundId,
+        const [progress, existingOptSubmission] = await Promise.all([
+          prisma.participantRoundProgress.findUnique({
+            where: {
+              userId_roundId: {
+                userId,
+                roundId: question.roundId,
+              },
             },
-          },
-        });
+          }),
+          question.type === 'OPTIMIZATION'
+            ? prisma.submission.findFirst({
+                where: { userId, questionId },
+                select: { id: true },
+              })
+            : Promise.resolve(null),
+        ]);
 
         if (progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED') {
           res.status(403).json({
@@ -401,38 +507,231 @@ export class ContestController {
           });
           return;
         }
+
+        if (existingOptSubmission) {
+          res.status(403).json({
+            success: false,
+            code: 'QUESTION_LOCKED',
+            message: 'This question has already been submitted and is locked.',
+          });
+          return;
+        }
       }
 
       const validated = saveCodeSchema.parse(req.body);
       const markedForReview = validated.markedForReview != null ? Boolean(validated.markedForReview) : undefined;
 
-      const saved = await prisma.savedCode.upsert({
-        where: {
-          userId_questionId: {
-            userId,
-            questionId,
+      let persistedLanguage = validated.language ?? undefined;
+      if (question.type === 'OPTIMIZATION' && validated.language) {
+        const allowed = parseAllowedLanguages(question.allowedLanguages);
+        const normLang = normalizeLanguage(validated.language);
+        if (!normLang || !allowed.includes(normLang)) {
+          res.status(400).json({
+            success: false,
+            code: 'LANGUAGE_NOT_ALLOWED',
+            message: `Language "${validated.language}" is not enabled for this optimization question.`,
+          });
+          return;
+        }
+        persistedLanguage = normLang;
+      } else if (validated.language) {
+        persistedLanguage = normalizeLanguage(validated.language) || validated.language;
+      }
+
+      const [saved] = await Promise.all([
+        prisma.savedCode.upsert({
+          where: {
+            userId_questionId: {
+              userId,
+              questionId,
+            },
           },
-        },
-        update: {
-          code: validated.code,
-          language: validated.language,
-          selectedOptionId: validated.selectedOptionId,
-          markedForReview,
-        },
-        create: {
-          questionId,
-          userId,
-          code: validated.code,
-          language: validated.language,
-          selectedOptionId: validated.selectedOptionId,
-          markedForReview: markedForReview ?? false,
-        },
-      });
+          update: {
+            code: validated.code,
+            language: persistedLanguage,
+            selectedOptionId: validated.selectedOptionId,
+            markedForReview,
+          },
+          create: {
+            questionId,
+            userId,
+            code: validated.code,
+            language: persistedLanguage,
+            selectedOptionId: validated.selectedOptionId,
+            markedForReview: markedForReview ?? false,
+          },
+        }),
+        persistedLanguage && typeof validated.code === 'string'
+          ? prisma.questionLanguageDraft.upsert({
+              where: {
+                userId_questionId_language: {
+                  userId,
+                  questionId,
+                  language: persistedLanguage,
+                },
+              },
+              update: { code: validated.code },
+              create: {
+                userId,
+                questionId,
+                language: persistedLanguage,
+                code: validated.code,
+              },
+            })
+          : Promise.resolve(null),
+      ]);
 
       res.status(200).json({
         success: true,
         message: 'Saved successfully',
         data: { saved },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * Sequentially unlock a hint for a Round 1 optimization question (idempotent, language-independent)
+   */
+  static async unlockHint(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const questionId = req.params.id as string;
+      const orderNum = parseInt(req.params.order as string, 10);
+      const userId = req.user!.userId;
+
+      if (!Number.isInteger(orderNum) || orderNum < 1 || orderNum > 3) {
+        res.status(400).json({
+          success: false,
+          code: 'INVALID_HINT_ORDER',
+          message: 'Hint order must be 1, 2, or 3.',
+        });
+        return;
+      }
+
+      const question = await prisma.question.findUnique({
+        where: { id: questionId },
+        select: { id: true, roundId: true, type: true, hints: true },
+      });
+
+      if (!question) {
+        res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Question not found' });
+        return;
+      }
+
+      const parsedHints = parseHintsConfig(question.hints);
+      const targetHint = parsedHints.find((h) => h.order === orderNum);
+      if (!targetHint) {
+        res.status(404).json({
+          success: false,
+          code: 'HINT_NOT_FOUND',
+          message: `Hint ${orderNum} is not configured for this question.`,
+        });
+        return;
+      }
+
+      if (req.user?.role !== 'ADMIN') {
+        const [progress, existingSub] = await Promise.all([
+          prisma.participantRoundProgress.findUnique({
+            where: { userId_roundId: { userId, roundId: question.roundId } },
+          }),
+          question.type === 'OPTIMIZATION'
+            ? prisma.submission.findFirst({ where: { userId, questionId }, select: { id: true } })
+            : Promise.resolve(null),
+        ]);
+
+        if (progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED') {
+          res.status(403).json({
+            success: false,
+            code: 'ROUND_LOCKED',
+            message: 'This round has already been submitted and is locked.',
+          });
+          return;
+        }
+
+        if (existingSub) {
+          res.status(403).json({
+            success: false,
+            code: 'QUESTION_LOCKED',
+            message: 'This question has already been submitted and is locked.',
+          });
+          return;
+        }
+
+        await TimerService.assertRoundActive(question.roundId);
+      }
+
+      const existingUsages = await prisma.questionHintUsage.findMany({
+        where: { userId, questionId },
+        orderBy: { hintOrder: 'asc' },
+      });
+
+      const alreadyUnlocked = existingUsages.find((u) => u.hintOrder === orderNum);
+      if (!alreadyUnlocked) {
+        // Verify all configured prior hints are already unlocked sequentially
+        const requiredPriorOrders = parsedHints
+          .filter((h) => h.order < orderNum)
+          .map((h) => h.order);
+        const unlockedOrders = new Set(existingUsages.map((u) => u.hintOrder));
+        const missingPrior = requiredPriorOrders.find((ord) => !unlockedOrders.has(ord));
+
+        if (missingPrior !== undefined) {
+          res.status(400).json({
+            success: false,
+            code: 'HINT_SEQUENCE_REQUIRED',
+            message: `Please unlock Hint ${missingPrior} before unlocking Hint ${orderNum}.`,
+          });
+          return;
+        }
+
+        try {
+          await prisma.questionHintUsage.create({
+            data: {
+              userId,
+              questionId,
+              hintOrder: orderNum,
+              penaltyApplied: targetHint.penalty,
+            },
+          });
+
+          await prisma.auditLog.create({
+            data: {
+              actorId: userId,
+              actorEmail: req.user!.email,
+              action: 'HINT_UNLOCKED',
+              entity: 'Question',
+              entityId: questionId,
+              metadata: JSON.stringify({
+                hintOrder: orderNum,
+                penaltyApplied: targetHint.penalty,
+              }),
+            },
+          });
+        } catch (err: any) {
+          // Ignore P2002 unique constraint race cleanly so double-click cannot fail or double-charge
+          if (err?.code !== 'P2002') {
+            throw err;
+          }
+        }
+      }
+
+      const allUsages = await prisma.questionHintUsage.findMany({
+        where: { userId, questionId },
+      });
+      const totalPenalty = allUsages.reduce((acc, u) => acc + u.penaltyApplied, 0);
+
+      res.status(200).json({
+        success: true,
+        message: alreadyUnlocked ? `Hint ${orderNum} loaded` : `Hint ${orderNum} unlocked`,
+        data: {
+          hint: {
+            order: targetHint.order,
+            text: targetHint.text,
+            penalty: targetHint.penalty,
+            unlocked: true,
+          },
+          totalHintPenalty: totalPenalty,
+        },
       });
     } catch (err) {
       next(err);

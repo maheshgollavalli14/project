@@ -157,14 +157,14 @@ async function main() {
     },
   });
 
-  // Round 1: MCQs + Output Prediction + Simple Coding
+  // Round 1: Multi-Language Code Optimization
   const round1 = await prisma.contestRound.create({
     data: {
       contestId: contest.id,
       roundNumber: 1,
-      title: 'Round 1: Rapid Code & Logic Sprint',
-      description: 'High-velocity technical MCQs, output predictions, and quick fundamental coding questions.',
-      type: RoundType.MCQ_OUTPUT_CODING,
+      title: 'Round 1: Multi-Language Code Optimization',
+      description: 'Optimize existing inefficient algorithms across Python, C, C++, and Java while preserving exact functional correctness.',
+      type: RoundType.OPTIMIZATION,
       startTime: now,
       endTime: new Date(now.getTime() + 60 * 60 * 1000), // 60 mins from now
       durationMinutes: 45,

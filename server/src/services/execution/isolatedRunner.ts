@@ -87,6 +87,7 @@ export interface TestCaseResult {
   expectedOutput?: string;
   actualOutput?: string;
   runtimeMs: number;
+  memoryKb?: number;
   status: SubmissionStatus;
   errorMessage?: string;
 }
@@ -105,7 +106,7 @@ export interface ExecutionResult {
 
 export class IsolatedRunner {
   private static tempBaseDir = path.join(os.tmpdir(), 'codebreak_runner');
-  private static readonly COMPILE_TIMEOUT_MS = 10000;
+  private static readonly COMPILE_TIMEOUT_MS = 15000;
   private static readonly maxConcurrency = (() => {
     const configured = Number(process.env.MAX_CONCURRENT_EXECUTIONS);
     if (Number.isFinite(configured) && configured >= 1) {
@@ -221,7 +222,8 @@ export class IsolatedRunner {
     language: string,
     code: string,
     testCases: TestCaseInput[],
-    timeLimitMs = 3000
+    timeLimitMs = 3000,
+    memoryLimitMb = 128
   ): Promise<ExecutionResult> {
     await this.executionQueue.acquire();
     this.ensureBaseDir();
@@ -266,15 +268,27 @@ export class IsolatedRunner {
       // 3. Execute test cases
       const results: TestCaseResult[] = [];
       let totalRuntime = 0;
+      let peakMemoryKb = 0;
       let passedCount = 0;
       let totalWeight = 0;
       let earnedWeight = 0;
 
       for (const tc of testCases) {
         totalWeight += tc.weight;
-        const testRes = await this.runSingleTestCase(workDir, normalizedLang, sourceFile, className, tc, timeLimitMs);
+        const testRes = await this.runSingleTestCase(
+          workDir,
+          normalizedLang,
+          sourceFile,
+          className,
+          tc,
+          timeLimitMs,
+          memoryLimitMb
+        );
         results.push(testRes);
         totalRuntime = Math.max(totalRuntime, testRes.runtimeMs);
+        if (testRes.memoryKb && testRes.memoryKb > peakMemoryKb) {
+          peakMemoryKb = testRes.memoryKb;
+        }
 
         if (testRes.passed) {
           passedCount++;
@@ -291,12 +305,15 @@ export class IsolatedRunner {
         overallStatus = failedOne?.status || 'WRONG_ANSWER';
       }
 
+      const baseFootprintKb =
+        normalizedLang === 'java' ? 24576 : normalizedLang === 'python' ? 12288 : 4096;
+
       return {
         overallStatus,
         score: earnedWeight,
         totalScore: totalWeight,
         runtimeMs: totalRuntime,
-        memoryKb: Math.floor(12000 + Math.random() * 8000), // Approximate memory footprint
+        memoryKb: peakMemoryKb > 0 ? peakMemoryKb : baseFootprintKb,
         passedTests: passedCount,
         totalTests: testCases.length,
         testResults: results,
@@ -458,7 +475,8 @@ export class IsolatedRunner {
     sourceFile: string,
     className: string | undefined,
     tc: TestCaseInput,
-    timeLimitMs: number
+    timeLimitMs: number,
+    memoryLimitMb = 128
   ): Promise<TestCaseResult> {
     const normalized = (language || '').toLowerCase().trim();
     const execEnv = this.getExecutionEnv();
@@ -469,7 +487,8 @@ export class IsolatedRunner {
 
     if (normalized === 'java') {
       cmd = 'java';
-      args = ['-cp', '.', className || 'Main'];
+      const safeHeapMb = Math.max(32, Math.floor(memoryLimitMb));
+      args = [`-Xmx${safeHeapMb}m`, '-cp', '.', className || 'Main'];
     } else if (normalized === 'cpp' || normalized === 'c++' || normalized === 'c') {
       const exeName = process.platform === 'win32' ? 'solution.exe' : './solution';
       cmd = path.join(workDir, exeName);
@@ -483,7 +502,7 @@ export class IsolatedRunner {
       testCaseId: tc.id,
     });
 
-    const firstAttempt = await this.spawnTestCaseProcess(workDir, cmd, args, execEnv, tc, timeLimitMs);
+    const firstAttempt = await this.spawnTestCaseProcess(workDir, cmd, args, execEnv, tc, timeLimitMs, memoryLimitMb);
     if (
       isPython &&
       process.platform !== 'win32' &&
@@ -492,10 +511,23 @@ export class IsolatedRunner {
       firstAttempt.errorMessage?.includes('ENOENT')
     ) {
       logger.warn('python3 binary not found; falling back to python', 'IsolatedRunner', { testCaseId: tc.id });
-      return this.spawnTestCaseProcess(workDir, 'python', args, execEnv, tc, timeLimitMs);
+      return this.spawnTestCaseProcess(workDir, 'python', args, execEnv, tc, timeLimitMs, memoryLimitMb);
     }
 
     return firstAttempt;
+  }
+
+  private static sampleLinuxPidMemoryKb(pid: number): number {
+    try {
+      const statusText = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      const hwmMatch = statusText.match(/VmHWM:\s+(\d+)\s+kB/i);
+      if (hwmMatch) return parseInt(hwmMatch[1], 10);
+      const rssMatch = statusText.match(/VmRSS:\s+(\d+)\s+kB/i);
+      if (rssMatch) return parseInt(rssMatch[1], 10);
+    } catch {
+      // Process may have exited
+    }
+    return 0;
   }
 
   private static spawnTestCaseProcess(
@@ -504,12 +536,16 @@ export class IsolatedRunner {
     args: string[],
     execEnv: Record<string, string>,
     tc: TestCaseInput,
-    timeLimitMs: number
+    timeLimitMs: number,
+    memoryLimitMb = 128
   ): Promise<TestCaseResult> {
-    const startTime = Date.now();
+    const startNs = process.hrtime.bigint();
+    const memoryLimitKb = Math.max(8, Math.floor(memoryLimitMb)) * 1024;
 
     return new Promise((resolve) => {
       let isTimedOut = false;
+      let isMemoryExceeded = false;
+      let peakMemoryKb = 0;
 
       // Spawn with clean environment - NEVER leak database or server secrets
       const child = spawn(cmd, args, {
@@ -519,18 +555,56 @@ export class IsolatedRunner {
 
       let stdout = '';
       let stderr = '';
+      let memMonitorTimer: NodeJS.Timeout | null = null;
+      let winMemSampling = false;
+
+      if (child.pid) {
+        if (process.platform === 'linux') {
+          memMonitorTimer = setInterval(() => {
+            if (!child.pid || isTimedOut || isMemoryExceeded) return;
+            const kb = this.sampleLinuxPidMemoryKb(child.pid);
+            if (kb > peakMemoryKb) peakMemoryKb = kb;
+            if (kb > memoryLimitKb) {
+              isMemoryExceeded = true;
+              this.killProcessTree(child);
+            }
+          }, 25);
+        } else if (process.platform === 'win32') {
+          memMonitorTimer = setInterval(() => {
+            if (!child.pid || isTimedOut || isMemoryExceeded || winMemSampling) return;
+            winMemSampling = true;
+            const probe = spawn('tasklist', ['/FI', `PID eq ${child.pid}`, '/FO', 'CSV', '/NH']);
+            let out = '';
+            probe.stdout.on('data', (chunk) => {
+              out += chunk.toString();
+            });
+            probe.on('close', () => {
+              winMemSampling = false;
+              const match = out.match(/"([\d,]+)\s*K"/i);
+              if (match) {
+                const kb = parseInt(match[1].replace(/,/g, ''), 10);
+                if (Number.isFinite(kb)) {
+                  if (kb > peakMemoryKb) peakMemoryKb = kb;
+                  if (kb > memoryLimitKb) {
+                    isMemoryExceeded = true;
+                    this.killProcessTree(child);
+                  }
+                }
+              }
+            });
+            probe.on('error', () => {
+              winMemSampling = false;
+            });
+          }, 50);
+        }
+        if (memMonitorTimer && typeof memMonitorTimer.unref === 'function') {
+          memMonitorTimer.unref();
+        }
+      }
 
       const timer = setTimeout(() => {
         isTimedOut = true;
-        try {
-          if (process.platform === 'win32') {
-            spawn('taskkill', ['/pid', child.pid!.toString(), '/f', '/t']);
-          } else {
-            child.kill('SIGKILL');
-          }
-        } catch {
-          // Ignore kill errors
-        }
+        this.killProcessTree(child);
       }, timeLimitMs);
 
       // Write test case input to stdin
@@ -555,7 +629,24 @@ export class IsolatedRunner {
 
       child.on('close', (exitCode) => {
         clearTimeout(timer);
-        const runtimeMs = Date.now() - startTime;
+        if (memMonitorTimer) clearInterval(memMonitorTimer);
+        const elapsedMs = Math.max(0, Math.round(Number(process.hrtime.bigint() - startNs) / 1_000_000));
+
+        if (isMemoryExceeded) {
+          resolve({
+            testCaseId: tc.id,
+            isPublic: tc.isPublic,
+            passed: false,
+            input: tc.isPublic ? tc.input : undefined,
+            expectedOutput: tc.isPublic ? tc.expectedOutput : undefined,
+            actualOutput: 'Memory Limit Exceeded',
+            runtimeMs: elapsedMs,
+            memoryKb: peakMemoryKb,
+            status: 'RUNTIME_ERROR',
+            errorMessage: `Memory Limit Exceeded (${Math.round(peakMemoryKb / 1024)}MB > ${memoryLimitMb}MB)`,
+          });
+          return;
+        }
 
         if (isTimedOut) {
           resolve({
@@ -566,6 +657,7 @@ export class IsolatedRunner {
             expectedOutput: tc.isPublic ? tc.expectedOutput : undefined,
             actualOutput: 'Time Limit Exceeded',
             runtimeMs: timeLimitMs,
+            memoryKb: peakMemoryKb,
             status: 'TIME_LIMIT_EXCEEDED',
             errorMessage: 'Process exceeded time limit',
           });
@@ -580,7 +672,8 @@ export class IsolatedRunner {
             input: tc.isPublic ? tc.input : undefined,
             expectedOutput: tc.isPublic ? tc.expectedOutput : undefined,
             actualOutput: stderr.slice(0, 500) || 'Runtime Error',
-            runtimeMs,
+            runtimeMs: elapsedMs,
+            memoryKb: peakMemoryKb,
             status: 'RUNTIME_ERROR',
             errorMessage: stderr.slice(0, 500),
           });
@@ -602,13 +695,15 @@ export class IsolatedRunner {
           input: tc.isPublic ? tc.input : undefined,
           expectedOutput: tc.isPublic ? tc.expectedOutput : undefined,
           actualOutput: tc.isPublic ? normalizedActual : undefined,
-          runtimeMs,
+          runtimeMs: elapsedMs,
+          memoryKb: peakMemoryKb,
           status: passed ? 'ACCEPTED' : 'WRONG_ANSWER',
         });
       });
 
       child.on('error', (err) => {
         clearTimeout(timer);
+        if (memMonitorTimer) clearInterval(memMonitorTimer);
         resolve({
           testCaseId: tc.id,
           isPublic: tc.isPublic,
@@ -617,6 +712,7 @@ export class IsolatedRunner {
           expectedOutput: tc.isPublic ? tc.expectedOutput : undefined,
           actualOutput: 'Failed to spawn process',
           runtimeMs: 0,
+          memoryKb: peakMemoryKb,
           status: 'RUNTIME_ERROR',
           errorMessage: err.message,
         });

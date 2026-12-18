@@ -8,6 +8,7 @@ import { logger } from '../utils/logger.js';
 import { z } from 'zod';
 import { getRound1Templates, getRound2Templates, getRound3Templates } from '../utils/roundTemplates.js';
 import { invalidateContestCache } from '../utils/cache.js';
+import { parseAllowedLanguages, parseHintsConfig } from '../utils/optimizationLanguages.js';
 
 export class AdminController {
   /**
@@ -162,6 +163,15 @@ export class AdminController {
         initialCode,
         expectedOutput,
         constraints,
+        inputFormat,
+        outputFormat,
+        initialTimeComplexity,
+        targetTimeComplexity,
+        initialSpaceComplexity,
+        targetSpaceComplexity,
+        starterCodes,
+        hints,
+        optimizationConfig,
         allowedLanguages,
         options,
         testCases,
@@ -188,8 +198,18 @@ export class AdminController {
               expectedOutput: tc.expectedOutput,
               isPublic: tc.isPublic ?? true,
               weight: Number(tc.weight) || 1,
+              inputSize: tc.inputSize != null && tc.inputSize !== '' ? Number(tc.inputSize) : null,
+              isPerformance: Boolean(tc.isPerformance),
             }))
         : [];
+
+      const normalizedAllowedList = parseAllowedLanguages(allowedLanguages);
+      const normalizedAllowedCsv = normalizedAllowedList.join(',');
+      const cleanedHints = parseHintsConfig(hints);
+      const cleanStarterCodes =
+        starterCodes && typeof starterCodes === 'object' && !Array.isArray(starterCodes)
+          ? starterCodes
+          : null;
 
       const currentCount = await prisma.question.count({ where: { roundId } });
 
@@ -204,10 +224,21 @@ export class AdminController {
           points: Number(points) || 10,
           timeLimitMs: Number(timeLimitMs) || 2000,
           memoryLimitMb: Number(memoryLimitMb) || 128,
-          initialCode: initialCode || null,
+          initialCode: initialCode || (cleanStarterCodes ? cleanStarterCodes[normalizedAllowedList[0]] || null : null),
           expectedOutput: expectedOutput || null,
           constraints: constraints || null,
-          allowedLanguages: allowedLanguages || 'python,java,cpp',
+          inputFormat: inputFormat || null,
+          outputFormat: outputFormat || null,
+          initialTimeComplexity: initialTimeComplexity || null,
+          targetTimeComplexity: targetTimeComplexity || null,
+          initialSpaceComplexity: initialSpaceComplexity || null,
+          targetSpaceComplexity: targetSpaceComplexity || null,
+          ...(cleanStarterCodes !== null ? { starterCodes: cleanStarterCodes } : {}),
+          ...(cleanedHints.length > 0 ? { hints: cleanedHints as any } : {}),
+          ...(optimizationConfig && typeof optimizationConfig === 'object'
+            ? { optimizationConfig }
+            : {}),
+          allowedLanguages: normalizedAllowedCsv,
           options: cleanOptions.length > 0 ? { create: cleanOptions } : undefined,
           testCases: cleanTestCases.length > 0 ? { create: cleanTestCases } : undefined,
         },
@@ -244,20 +275,62 @@ export class AdminController {
       const id = req.params.id as string;
       const data = req.body;
 
-      const updated = await prisma.question.update({
-        where: { id },
-        data: {
-          title: data.title,
-          description: data.description,
-          difficulty: data.difficulty,
-          points: data.points,
-          timeLimitMs: data.timeLimitMs,
-          memoryLimitMb: data.memoryLimitMb,
-          initialCode: data.initialCode,
-          expectedOutput: data.expectedOutput,
-          constraints: data.constraints,
-          isPublished: data.isPublished,
-        },
+      const updatePayload: any = {
+        title: data.title,
+        description: data.description,
+        difficulty: data.difficulty,
+        points: data.points != null ? Number(data.points) : undefined,
+        timeLimitMs: data.timeLimitMs != null ? Number(data.timeLimitMs) : undefined,
+        memoryLimitMb: data.memoryLimitMb != null ? Number(data.memoryLimitMb) : undefined,
+        initialCode: data.initialCode,
+        expectedOutput: data.expectedOutput,
+        constraints: data.constraints,
+        inputFormat: data.inputFormat,
+        outputFormat: data.outputFormat,
+        initialTimeComplexity: data.initialTimeComplexity,
+        targetTimeComplexity: data.targetTimeComplexity,
+        initialSpaceComplexity: data.initialSpaceComplexity,
+        targetSpaceComplexity: data.targetSpaceComplexity,
+        isPublished: data.isPublished,
+      };
+
+      if (data.allowedLanguages !== undefined) {
+        updatePayload.allowedLanguages = parseAllowedLanguages(data.allowedLanguages).join(',');
+      }
+      if (data.starterCodes !== undefined) {
+        updatePayload.starterCodes = data.starterCodes;
+      }
+      if (data.hints !== undefined) {
+        updatePayload.hints = parseHintsConfig(data.hints);
+      }
+      if (data.optimizationConfig !== undefined) {
+        updatePayload.optimizationConfig = data.optimizationConfig;
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        if (Array.isArray(data.testCases)) {
+          await tx.testCase.deleteMany({ where: { questionId: id } });
+          const cleanCases = data.testCases
+            .filter((tc: any) => tc && typeof tc.input === 'string' && typeof tc.expectedOutput === 'string')
+            .map((tc: any) => ({
+              questionId: id,
+              input: tc.input,
+              expectedOutput: tc.expectedOutput,
+              isPublic: tc.isPublic ?? true,
+              weight: Number(tc.weight) || 1,
+              inputSize: tc.inputSize != null && tc.inputSize !== '' ? Number(tc.inputSize) : null,
+              isPerformance: Boolean(tc.isPerformance),
+            }));
+          if (cleanCases.length > 0) {
+            await tx.testCase.createMany({ data: cleanCases });
+          }
+        }
+
+        return tx.question.update({
+          where: { id },
+          data: updatePayload,
+          include: { options: true, testCases: true },
+        });
       });
 
       invalidateContestCache();
@@ -320,8 +393,16 @@ export class AdminController {
 
       let templates: any[] = [];
       if (num === 1) {
-        const r1 = getRound1Templates();
-        templates = [...r1.mcqBits, ...r1.outputPredictions];
+        templates = getRound1Templates();
+        await prisma.contestRound.update({
+          where: { id: round.id },
+          data: {
+            title: 'Round 1: Algorithmic Optimization Arena',
+            description:
+              'Refactor working but inefficient starter programs to achieve target time and space efficiency across enabled languages.',
+            type: 'OPTIMIZATION',
+          },
+        });
       } else if (num === 2) {
         templates = getRound2Templates();
       } else if (num === 3) {
@@ -345,6 +426,15 @@ export class AdminController {
             initialCode: t.initialCode || null,
             expectedOutput: t.expectedOutput || null,
             constraints: t.constraints || null,
+            inputFormat: t.inputFormat || null,
+            outputFormat: t.outputFormat || null,
+            initialTimeComplexity: t.initialTimeComplexity || null,
+            targetTimeComplexity: t.targetTimeComplexity || null,
+            initialSpaceComplexity: t.initialSpaceComplexity || null,
+            targetSpaceComplexity: t.targetSpaceComplexity || null,
+            ...(t.starterCodes ? { starterCodes: t.starterCodes } : {}),
+            ...(t.hints ? { hints: t.hints } : {}),
+            ...(t.optimizationConfig ? { optimizationConfig: t.optimizationConfig } : {}),
             allowedLanguages: t.allowedLanguages || 'python,java,cpp',
             options: t.options && t.options.length > 0 ? {
               create: t.options.map((opt: any, idx: number) => ({
@@ -360,6 +450,8 @@ export class AdminController {
                 expectedOutput: tc.expectedOutput,
                 isPublic: tc.isPublic ?? true,
                 weight: tc.weight ?? 1,
+                inputSize: tc.inputSize ?? null,
+                isPerformance: Boolean(tc.isPerformance),
               })),
             } : undefined,
           },

@@ -1,361 +1,413 @@
 /**
  * Preset Question Templates conforming to the requested structure:
- * - Round 1: 25 Bits (MCQs with 4 options, 1 correct) + 2 Output Prediction questions
+ * - Round 1: Multi-Language Optimization Programming Challenges (Python, C, C++, Java)
  * - Round 2: 4 Problems with pre-given jumbled / buggy code
  * - Round 3: 3 Scenarios with detailed description, constraints & test suites
  */
 
+function buildLargeArrayInput(n: number, targetOffset: number): { input: string; expected: string } {
+  const arr = Array.from({ length: n }, (_, i) => i + 1);
+  const target = n + targetOffset;
+  let count = 0;
+  let l = 0;
+  let r = n - 1;
+  while (l < r) {
+    const s = arr[l] + arr[r];
+    if (s === target) {
+      count++;
+      l++;
+      r--;
+    } else if (s < target) {
+      l++;
+    } else {
+      r--;
+    }
+  }
+  return {
+    input: `${n} ${target}\n${arr.join(' ')}`,
+    expected: String(count),
+  };
+}
+
 export function getRound1Templates() {
-  const mcqBits = [
+  const perfCase1 = buildLargeArrayInput(2000, 1);
+
+  return [
     {
-      title: 'Bit #1: Bitwise XOR Invariant',
-      description: 'Which bitwise operation `x ^ y` produces `0`?',
-      type: 'MCQ',
+      title: 'Opt #1: Target Pair Count (O(n²) → O(n))',
+      description:
+        'You are given an integer array `nums` of length `N` and an integer `target`. Currently, the starter program uses nested loops (`O(n²)`) to count all index pairs `(i < j)` with `nums[i] + nums[j] == target`.\n\nRefactor the program so it preserves exact correctness while running in linear `O(n)` time to pass large performance test cases without timing out.',
+      type: 'OPTIMIZATION',
       difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'When x and y are identical (x == y)', isCorrect: true, orderNumber: 1 },
-        { text: 'When x is the bitwise NOT of y (~y)', isCorrect: false, orderNumber: 2 },
-        { text: 'When x is zero and y is non-zero', isCorrect: false, orderNumber: 3 },
-        { text: 'When both x and y are powers of two', isCorrect: false, orderNumber: 4 },
+      points: 30,
+      timeLimitMs: 1500,
+      memoryLimitMb: 128,
+      inputFormat: 'Line 1: two space-separated integers N and target.\nLine 2: N space-separated integers.',
+      outputFormat: 'Single integer: count of pairs (i < j) whose sum equals target.',
+      constraints: '2 <= N <= 10^5, -10^6 <= nums[i], target <= 10^6',
+      initialTimeComplexity: 'O(n^2)',
+      targetTimeComplexity: 'O(n)',
+      initialSpaceComplexity: 'O(1)',
+      targetSpaceComplexity: 'O(n)',
+      allowedLanguages: 'python,c,cpp,java',
+      initialCode: `import sys
+
+def count_pairs(nums, target):
+    count = 0
+    n = len(nums)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if nums[i] + nums[j] == target:
+                count += 1
+    return count
+
+data = sys.stdin.read().split()
+if data:
+    n = int(data[0])
+    target = int(data[1])
+    nums = [int(x) for x in data[2:2+n]]
+    print(count_pairs(nums, target))
+`,
+      starterCodes: {
+        python: `import sys
+
+def count_pairs(nums, target):
+    count = 0
+    n = len(nums)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if nums[i] + nums[j] == target:
+                count += 1
+    return count
+
+data = sys.stdin.read().split()
+if data:
+    n = int(data[0])
+    target = int(data[1])
+    nums = [int(x) for x in data[2:2+n]]
+    print(count_pairs(nums, target))
+`,
+        c: `#include <stdio.h>
+#include <stdlib.h>
+
+long long count_pairs(const long long *nums, int n, long long target) {
+    long long count = 0;
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (nums[i] + nums[j] == target) {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+int main(void) {
+    int n;
+    long long target;
+    if (scanf("%d %lld", &n, &target) != 2) return 0;
+    long long *nums = (long long *)malloc((size_t)n * sizeof(long long));
+    for (int i = 0; i < n; i++) scanf("%lld", &nums[i]);
+    printf("%lld\\n", count_pairs(nums, n, target));
+    free(nums);
+    return 0;
+}
+`,
+        cpp: `#include <iostream>
+#include <vector>
+using namespace std;
+
+long long countPairs(const vector<long long>& nums, long long target) {
+    long long count = 0;
+    int n = (int)nums.size();
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (nums[i] + nums[j] == target) {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    int n;
+    long long target;
+    if (!(cin >> n >> target)) return 0;
+    vector<long long> nums(n);
+    for (int i = 0; i < n; i++) cin >> nums[i];
+    cout << countPairs(nums, target) << "\\n";
+    return 0;
+}
+`,
+        java: `import java.util.*;
+import java.io.*;
+
+public class Main {
+    static long countPairs(long[] nums, long target) {
+        long count = 0;
+        int n = nums.length;
+        for (int i = 0; i < n; i++) {
+            for (int j = i + 1; j < n; j++) {
+                if (nums[i] + nums[j] == target) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    public static void main(String[] args) throws Exception {
+        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+        StringTokenizer st = new StringTokenizer(br.readLine());
+        int n = Integer.parseInt(st.nextToken());
+        long target = Long.parseLong(st.nextToken());
+        long[] nums = new long[n];
+        int idx = 0;
+        while (idx < n) {
+            if (!st.hasMoreTokens()) st = new StringTokenizer(br.readLine());
+            nums[idx++] = Long.parseLong(st.nextToken());
+        }
+        System.out.println(countPairs(nums, target));
+    }
+}
+`,
+      },
+      hints: [
+        { order: 1, text: 'Instead of scanning forward for each element, consider storing seen element frequencies while iterating once.', penalty: 5 },
+        { order: 2, text: 'A hash map or sorted two-pointer approach counts complements (target - x) in O(1) average time per step.', penalty: 10 },
+        { order: 3, text: 'Accumulate freq[target - x] BEFORE incrementing freq[x] so each i < j pair is counted once (use 64-bit integers in C/C++/Java).', penalty: 15 },
+      ],
+      testCases: [
+        { input: '5 6\n1 5 7 -1 5', expectedOutput: '3', isPublic: true, weight: 1, inputSize: 5, isPerformance: false },
+        { input: '4 4\n2 2 2 2', expectedOutput: '6', isPublic: true, weight: 1, inputSize: 4, isPerformance: false },
+        { input: '6 10\n3 7 3 7 5 5', expectedOutput: '5', isPublic: false, weight: 2, inputSize: 6, isPerformance: false },
+        { input: perfCase1.input, expectedOutput: perfCase1.expected, isPublic: false, weight: 3, inputSize: 2000, isPerformance: true },
       ],
     },
     {
-      title: 'Bit #2: Binary Search Time Complexity',
-      description: 'What is the worst-case time complexity of standard Binary Search on a sorted array of size N?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(log N)', isCorrect: true, orderNumber: 1 },
-        { text: 'O(N)', isCorrect: false, orderNumber: 2 },
-        { text: 'O(N log N)', isCorrect: false, orderNumber: 3 },
-        { text: 'O(1)', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #3: Two-Pointer Traversal',
-      description: 'Given a sorted array, what is the optimal time complexity to find if a pair sums to target K using two pointers?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(N) time and O(1) space', isCorrect: true, orderNumber: 1 },
-        { text: 'O(N log N) time and O(N) space', isCorrect: false, orderNumber: 2 },
-        { text: 'O(N^2) time and O(1) space', isCorrect: false, orderNumber: 3 },
-        { text: 'O(2^N) time and O(N) space', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #4: Hash Table Collision Resolution',
-      description: 'Which technique resolves hash table collisions by chaining elements in linked lists?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'Separate Chaining', isCorrect: true, orderNumber: 1 },
-        { text: 'Linear Probing', isCorrect: false, orderNumber: 2 },
-        { text: 'Quadratic Probing', isCorrect: false, orderNumber: 3 },
-        { text: 'Double Hashing', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #5: Stack LIFO Principle',
-      description: 'Which standard operation on a stack takes O(1) time?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'push, pop, and peek', isCorrect: true, orderNumber: 1 },
-        { text: 'search for arbitrary element', isCorrect: false, orderNumber: 2 },
-        { text: 'reversing the entire stack in-place', isCorrect: false, orderNumber: 3 },
-        { text: 'sorting stack elements', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #6: Graph Representation',
-      description: 'For a sparse graph with V vertices and E edges where E << V^2, which representation is most memory efficient?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'Adjacency List: O(V + E) space', isCorrect: true, orderNumber: 1 },
-        { text: 'Adjacency Matrix: O(V^2) space', isCorrect: false, orderNumber: 2 },
-        { text: 'Incidence Matrix: O(V * E) space', isCorrect: false, orderNumber: 3 },
-        { text: 'Complete Graph Matrix', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #7: BFS Shortest Path',
-      description: 'Breadth-First Search (BFS) finds the shortest path between two nodes in a graph if and only if:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'All edge weights are unweighted / uniform', isCorrect: true, orderNumber: 1 },
-        { text: 'The graph has negative weight cycles', isCorrect: false, orderNumber: 2 },
-        { text: 'The graph is a complete bipartite graph', isCorrect: false, orderNumber: 3 },
-        { text: 'Edges have strictly decreasing weights', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #8: Heap Insertion Complexity',
-      description: 'What is the time complexity to insert a new element into a binary max-heap of size N?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(log N)', isCorrect: true, orderNumber: 1 },
-        { text: 'O(1) worst case', isCorrect: false, orderNumber: 2 },
-        { text: 'O(N)', isCorrect: false, orderNumber: 3 },
-        { text: 'O(N log N)', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #9: Amortized Vector Expansion',
-      description: 'When dynamic arrays (like C++ `std::vector` or Python `list`) double their capacity upon filling, what is the amortized cost per append?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(1) amortized', isCorrect: true, orderNumber: 1 },
-        { text: 'O(log N) amortized', isCorrect: false, orderNumber: 2 },
-        { text: 'O(N) amortized', isCorrect: false, orderNumber: 3 },
-        { text: 'O(N^2) amortized', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #10: QuickSort Worst Case Pivot',
-      description: 'When does Lomuto/Hoare QuickSort exhibit its worst-case O(N^2) performance?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'When the array is already sorted and pivot is chosen as first/last element', isCorrect: true, orderNumber: 1 },
-        { text: 'When the pivot is always the exact median', isCorrect: false, orderNumber: 2 },
-        { text: 'When random pivots are chosen uniformly', isCorrect: false, orderNumber: 3 },
-        { text: 'When array has all distinct elements and size is a power of 2', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #11: Checking Power of Two',
-      description: 'Which C/C++ bitwise expression checks if an unsigned integer `n > 0` is a power of two?',
-      type: 'MCQ',
+      title: 'Opt #2: Maximum Subarray Sum (O(n³) → O(n))',
+      description:
+        'Given an integer array `nums` of length `N`, the provided implementation checks every subarray `(i..j)` and sums it in a third inner loop (`O(n³)`).\n\nOptimize it using Kadane’s algorithm (`O(n)` time, `O(1)` auxiliary space) while handling negative numbers properly.',
+      type: 'OPTIMIZATION',
       difficulty: 'MEDIUM',
-      points: 5,
-      options: [
-        { text: '(n & (n - 1)) == 0', isCorrect: true, orderNumber: 1 },
-        { text: '(n | (n - 1)) == 0', isCorrect: false, orderNumber: 2 },
-        { text: '(n ^ (n + 1)) == 0', isCorrect: false, orderNumber: 3 },
-        { text: '(n >> 1) == 0', isCorrect: false, orderNumber: 4 },
+      points: 40,
+      timeLimitMs: 1500,
+      memoryLimitMb: 128,
+      inputFormat: 'Line 1: integer N.\nLine 2: N space-separated integers.',
+      outputFormat: 'Single integer representing the maximum contiguous subarray sum.',
+      constraints: '1 <= N <= 10^5, -10^5 <= nums[i] <= 10^5',
+      initialTimeComplexity: 'O(n^3)',
+      targetTimeComplexity: 'O(n)',
+      initialSpaceComplexity: 'O(1)',
+      targetSpaceComplexity: 'O(1)',
+      allowedLanguages: 'python,cpp,java',
+      initialCode: `import sys
+
+def max_subarray(nums):
+    best = nums[0]
+    n = len(nums)
+    for i in range(n):
+        for j in range(i, n):
+            cur = 0
+            for k in range(i, j + 1):
+                cur += nums[k]
+            if cur > best:
+                best = cur
+    return best
+
+data = sys.stdin.read().split()
+if data:
+    n = int(data[0])
+    nums = [int(x) for x in data[1:1+n]]
+    print(max_subarray(nums))
+`,
+      starterCodes: {
+        python: `import sys
+
+def max_subarray(nums):
+    best = nums[0]
+    n = len(nums)
+    for i in range(n):
+        for j in range(i, n):
+            cur = 0
+            for k in range(i, j + 1):
+                cur += nums[k]
+            if cur > best:
+                best = cur
+    return best
+
+data = sys.stdin.read().split()
+if data:
+    n = int(data[0])
+    nums = [int(x) for x in data[1:1+n]]
+    print(max_subarray(nums))
+`,
+        cpp: `#include <iostream>
+#include <vector>
+using namespace std;
+
+long long maxSubarray(const vector<long long>& nums) {
+    long long best = nums[0];
+    int n = (int)nums.size();
+    for (int i = 0; i < n; i++) {
+        for (int j = i; j < n; j++) {
+            long long cur = 0;
+            for (int k = i; k <= j; k++) cur += nums[k];
+            if (cur > best) best = cur;
+        }
+    }
+    return best;
+}
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    int n;
+    if (!(cin >> n)) return 0;
+    vector<long long> nums(n);
+    for (int i = 0; i < n; i++) cin >> nums[i];
+    cout << maxSubarray(nums) << "\\n";
+    return 0;
+}
+`,
+        java: `import java.util.*;
+import java.io.*;
+
+public class Main {
+    static long maxSubarray(long[] nums) {
+        long best = nums[0];
+        int n = nums.length;
+        for (int i = 0; i < n; i++) {
+            for (int j = i; j < n; j++) {
+                long cur = 0;
+                for (int k = i; k <= j; k++) cur += nums[k];
+                if (cur > best) best = cur;
+            }
+        }
+        return best;
+    }
+
+    public static void main(String[] args) throws Exception {
+        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+        StringTokenizer st = new StringTokenizer(br.readLine());
+        int n = Integer.parseInt(st.nextToken());
+        long[] nums = new long[n];
+        int idx = 0;
+        while (idx < n) {
+            if (!st.hasMoreTokens()) st = new StringTokenizer(br.readLine());
+            nums[idx++] = Long.parseLong(st.nextToken());
+        }
+        System.out.println(maxSubarray(nums));
+    }
+}
+`,
+      },
+      hints: [
+        { order: 1, text: 'Track the running best subarray ending at the current index rather than restarting from i.', penalty: 5 },
+        { order: 2, text: 'At index i, currentSum = max(nums[i], currentSum + nums[i]).', penalty: 10 },
+        { order: 3, text: 'Initialize both currentSum and globalBest to nums[0] to support all-negative arrays.', penalty: 15 },
+      ],
+      testCases: [
+        { input: '9\n-2 1 -3 4 -1 2 1 -5 4', expectedOutput: '6', isPublic: true, weight: 1, inputSize: 9, isPerformance: false },
+        { input: '4\n-5 -2 -9 -1', expectedOutput: '-1', isPublic: true, weight: 1, inputSize: 4, isPerformance: false },
+        { input: '1\n42', expectedOutput: '42', isPublic: false, weight: 1, inputSize: 1, isPerformance: false },
+        {
+          input: `500\n${Array.from({ length: 500 }, (_, i) => (i % 7 === 0 ? -3 : 2)).join(' ')}`,
+          expectedOutput: String(Array.from({ length: 500 }, (_, i) => (i % 7 === 0 ? -3 : 2)).reduce((a, b) => a + b, 0)),
+          isPublic: false,
+          weight: 3,
+          inputSize: 500,
+          isPerformance: true,
+        },
       ],
     },
     {
-      title: 'Bit #12: MergeSort Space Complexity',
-      description: 'What is the auxiliary space complexity of standard Merge Sort on an array of size N?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(N)', isCorrect: true, orderNumber: 1 },
-        { text: 'O(1)', isCorrect: false, orderNumber: 2 },
-        { text: 'O(log N)', isCorrect: false, orderNumber: 3 },
-        { text: 'O(N^2)', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #13: Dijkstra Non-Applicability',
-      description: 'Dijkstra\'s single-source shortest path algorithm fails or produces incorrect results when:',
-      type: 'MCQ',
+      title: 'Opt #3: Range Sum Queries (O(n·q) → O(n + q))',
+      description:
+        'Given an array of `N` integers and `Q` range queries `(l, r)` (0-indexed inclusive), the starter code scans from `l` to `r` for every query (`O(n · q)`).\n\nOptimize using prefix sums so preprocessing takes `O(n)` and every query answers in `O(1)`.',
+      type: 'OPTIMIZATION',
       difficulty: 'MEDIUM',
-      points: 5,
-      options: [
-        { text: 'The graph contains edges with negative weights', isCorrect: true, orderNumber: 1 },
-        { text: 'The graph contains cycles with positive weights', isCorrect: false, orderNumber: 2 },
-        { text: 'The graph is directed and acyclic (DAG)', isCorrect: false, orderNumber: 3 },
-        { text: 'The graph has multiple disconnected components', isCorrect: false, orderNumber: 4 },
+      points: 30,
+      timeLimitMs: 1500,
+      memoryLimitMb: 128,
+      inputFormat: 'Line 1: N and Q.\nLine 2: N integers.\nNext Q lines: two integers l and r (0 <= l <= r < N).',
+      outputFormat: 'Q lines, each with the sum of nums[l..r].',
+      constraints: '1 <= N, Q <= 10^5, -10^5 <= nums[i] <= 10^5',
+      initialTimeComplexity: 'O(n * q)',
+      targetTimeComplexity: 'O(n + q)',
+      initialSpaceComplexity: 'O(1)',
+      targetSpaceComplexity: 'O(n)',
+      allowedLanguages: 'python,c',
+      initialCode: `import sys
+
+data = sys.stdin.read().split()
+if data:
+    n, q = int(data[0]), int(data[1])
+    nums = [int(x) for x in data[2:2+n]]
+    out = []
+    pos = 2 + n
+    for _ in range(q):
+        l, r = int(data[pos]), int(data[pos+1])
+        pos += 2
+        s = 0
+        for idx in range(l, r + 1):
+            s += nums[idx]
+        out.append(str(s))
+    print("\\n".join(out))
+`,
+      starterCodes: {
+        python: `import sys
+
+data = sys.stdin.read().split()
+if data:
+    n, q = int(data[0]), int(data[1])
+    nums = [int(x) for x in data[2:2+n]]
+    out = []
+    pos = 2 + n
+    for _ in range(q):
+        l, r = int(data[pos]), int(data[pos+1])
+        pos += 2
+        s = 0
+        for idx in range(l, r + 1):
+            s += nums[idx]
+        out.append(str(s))
+    print("\\n".join(out))
+`,
+        c: `#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int n, q;
+    if (scanf("%d %d", &n, &q) != 2) return 0;
+    long long *nums = (long long *)malloc((size_t)n * sizeof(long long));
+    for (int i = 0; i < n; i++) scanf("%lld", &nums[i]);
+    for (int k = 0; k < q; k++) {
+        int l, r;
+        scanf("%d %d", &l, &r);
+        long long s = 0;
+        for (int idx = l; idx <= r; idx++) s += nums[idx];
+        printf("%lld\\n", s);
+    }
+    free(nums);
+    return 0;
+}
+`,
+      },
+      hints: [
+        { order: 1, text: 'Precompute an auxiliary array storing cumulative sums from index 0.', penalty: 5 },
+        { order: 2, text: 'With prefix[0] = 0 and prefix[i+1] = prefix[i] + nums[i], sum(l..r) = prefix[r+1] - prefix[l].', penalty: 10 },
+        { order: 3, text: 'Use fast I/O or buffered output so large query counts stay well within the time limit.', penalty: 15 },
       ],
-    },
-    {
-      title: 'Bit #14: Fast Exponentiation',
-      description: 'Computing `(a^b) % m` via Binary Exponentiation (modular exponentiation) runs in:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(log b)', isCorrect: true, orderNumber: 1 },
-        { text: 'O(b)', isCorrect: false, orderNumber: 2 },
-        { text: 'O(b log a)', isCorrect: false, orderNumber: 3 },
-        { text: 'O(1)', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #15: Disjoint Set Union (DSU) with Path Compression',
-      description: 'With union by rank and path compression, what is the amortized complexity per `find` or `union` operation?',
-      type: 'MCQ',
-      difficulty: 'MEDIUM',
-      points: 5,
-      options: [
-        { text: 'O(α(N)) where α is the inverse Ackermann function', isCorrect: true, orderNumber: 1 },
-        { text: 'O(log N)', isCorrect: false, orderNumber: 2 },
-        { text: 'O(N)', isCorrect: false, orderNumber: 3 },
-        { text: 'O(1) strict worst-case', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #16: Topological Sort Dependency',
-      description: 'A valid Topological Ordering of vertices is guaranteed to exist if and only if the graph is a:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'Directed Acyclic Graph (DAG)', isCorrect: true, orderNumber: 1 },
-        { text: 'Undirected Tree', isCorrect: false, orderNumber: 2 },
-        { text: 'Complete Bipartite Graph', isCorrect: false, orderNumber: 3 },
-        { text: 'Strongly Connected Tournament', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #17: Sliding Window Maximum',
-      description: 'Which data structure allows computing the maximum in every sliding window of size K in O(N) overall time?',
-      type: 'MCQ',
-      difficulty: 'MEDIUM',
-      points: 5,
-      options: [
-        { text: 'Monotonic Deque (double-ended queue)', isCorrect: true, orderNumber: 1 },
-        { text: 'Single standard FIFO queue', isCorrect: false, orderNumber: 2 },
-        { text: 'Binary Search Tree without balancing', isCorrect: false, orderNumber: 3 },
-        { text: 'Array of size K rotated sequentially', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #18: Cycle Detection in Linked List',
-      description: 'Floyd\'s Cycle Detection algorithm (Tortoise and Hare) detects a cycle in a linked list using:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(N) time and O(1) space', isCorrect: true, orderNumber: 1 },
-        { text: 'O(N^2) time and O(1) space', isCorrect: false, orderNumber: 2 },
-        { text: 'O(N) time and O(N) space', isCorrect: false, orderNumber: 3 },
-        { text: 'O(log N) time and O(N) space', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #19: Kadane\'s Algorithm',
-      description: 'Kadane\'s algorithm solves the Maximum Subarray Sum problem in:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(N) time and O(1) space', isCorrect: true, orderNumber: 1 },
-        { text: 'O(N log N) time and O(N) space', isCorrect: false, orderNumber: 2 },
-        { text: 'O(N^2) time and O(1) space', isCorrect: false, orderNumber: 3 },
-        { text: 'O(2^N) time', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #20: Prefix Sum Range Query',
-      description: 'Given an immutable array of size N, what is the query time to compute sum(L, R) after O(N) prefix sum preprocessing?',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(1) time', isCorrect: true, orderNumber: 1 },
-        { text: 'O(log N) time', isCorrect: false, orderNumber: 2 },
-        { text: 'O(R - L + 1) time', isCorrect: false, orderNumber: 3 },
-        { text: 'O(N) time', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #21: Trie Search Complexity',
-      description: 'Searching for a string of length L in a Prefix Tree (Trie) takes:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'O(L) time, independent of the total words stored', isCorrect: true, orderNumber: 1 },
-        { text: 'O(N * L) where N is the number of stored words', isCorrect: false, orderNumber: 2 },
-        { text: 'O(log N) time', isCorrect: false, orderNumber: 3 },
-        { text: 'O(2^L) time', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #22: Lowest Common Ancestor (LCA)',
-      description: 'Using Binary Lifting on a tree with N nodes, what is the per-query time complexity for LCA?',
-      type: 'MCQ',
-      difficulty: 'MEDIUM',
-      points: 5,
-      options: [
-        { text: 'O(log N) after O(N log N) preprocessing', isCorrect: true, orderNumber: 1 },
-        { text: 'O(N) after O(1) preprocessing', isCorrect: false, orderNumber: 2 },
-        { text: 'O(1) with no preprocessing', isCorrect: false, orderNumber: 3 },
-        { text: 'O(N^2) space and O(1) query', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #23: Minimum Spanning Tree (Kruskal vs Prim)',
-      description: 'Kruskal\'s algorithm for Minimum Spanning Tree sorts all edges and processes them with:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: 'Disjoint Set Union (DSU) to avoid cycles', isCorrect: true, orderNumber: 1 },
-        { text: 'Breadth-First Search queue', isCorrect: false, orderNumber: 2 },
-        { text: 'A recursive call stack', isCorrect: false, orderNumber: 3 },
-        { text: 'Topological sorting of edges', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #24: Bitmask Subset Iteration',
-      description: 'What is the total time complexity to iterate over all submasks of all bitmasks of size N?',
-      type: 'MCQ',
-      difficulty: 'HARD',
-      points: 5,
-      options: [
-        { text: 'O(3^N)', isCorrect: true, orderNumber: 1 },
-        { text: 'O(4^N)', isCorrect: false, orderNumber: 2 },
-        { text: 'O(2^N)', isCorrect: false, orderNumber: 3 },
-        { text: 'O(N * 2^N)', isCorrect: false, orderNumber: 4 },
-      ],
-    },
-    {
-      title: 'Bit #25: Pigeonhole Principle in Hashing',
-      description: 'If 1001 items are distributed into 1000 buckets, at least one bucket must contain at least:',
-      type: 'MCQ',
-      difficulty: 'EASY',
-      points: 5,
-      options: [
-        { text: '2 items', isCorrect: true, orderNumber: 1 },
-        { text: '1 item', isCorrect: false, orderNumber: 2 },
-        { text: '10 items', isCorrect: false, orderNumber: 3 },
-        { text: '0 items', isCorrect: false, orderNumber: 4 },
+      testCases: [
+        { input: '5 2\n1 2 3 4 5\n0 2\n1 4', expectedOutput: '6\n14', isPublic: true, weight: 1, inputSize: 5, isPerformance: false },
+        { input: '4 2\n-2 5 -1 8\n0 3\n2 2', expectedOutput: '10\n-1', isPublic: true, weight: 1, inputSize: 4, isPerformance: false },
+        { input: '5 3\n10 20 30 40 50\n0 0\n4 4\n0 4', expectedOutput: '10\n50\n150', isPublic: false, weight: 2, inputSize: 5, isPerformance: false },
       ],
     },
   ];
-
-  const outputPredictions = [
-    {
-      title: 'Output Prediction #1: Python Variable Scoping & Closures',
-      description: 'Analyze the following Python snippet carefully and predict the exact console output:\n\n```python\ndef outer():\n    funcs = []\n    for i in range(3):\n        funcs.append(lambda: i * 2)\n    return [f() for f in funcs]\n\nprint(outer())\n```',
-      type: 'OUTPUT_PREDICTION',
-      difficulty: 'MEDIUM',
-      points: 15,
-      expectedOutput: '[4, 4, 4]',
-      constraints: 'Python 3.10+ lexical binding rules apply.',
-    },
-    {
-      title: 'Output Prediction #2: C++ Pre-increment & Bitwise Logic',
-      description: 'Analyze the following C++ snippet and write down the exact integer output printed:\n\n```cpp\n#include <iostream>\nusing namespace std;\n\nint main() {\n    int a = 5;\n    int b = ++a * 2;\n    int c = (b >> 2) ^ 1;\n    cout << a + b + c << endl;\n    return 0;\n}\n```',
-      type: 'OUTPUT_PREDICTION',
-      difficulty: 'MEDIUM',
-      points: 15,
-      expectedOutput: '20',
-      constraints: 'Pre-increment operator evaluation: a becomes 6, b = 12, c = (3) ^ 1 = 2.',
-    },
-  ];
-
-  return { mcqBits, outputPredictions };
 }
 
 export function getRound2Templates() {

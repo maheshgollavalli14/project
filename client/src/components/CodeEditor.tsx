@@ -6,6 +6,7 @@ import { GradientButton } from './ui/GradientButton.js';
 interface CodeEditorProps {
   initialCode: string;
   language?: string;
+  allowedLanguages?: string[];
   onLanguageChange?: (language: string) => void;
   onRun?: (code: string, language: string) => void;
   onSubmit?: (code: string, language: string) => void;
@@ -17,9 +18,17 @@ interface CodeEditorProps {
   allowPaste?: boolean;
 }
 
+const LANGUAGE_OPTIONS = [
+  { value: 'python', label: 'Python 3.13' },
+  { value: 'c', label: 'C (GCC)' },
+  { value: 'cpp', label: 'C++ (GCC)' },
+  { value: 'java', label: 'Java 26' },
+];
+
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   initialCode,
   language = 'python',
+  allowedLanguages,
   onLanguageChange,
   onRun,
   onSubmit,
@@ -30,6 +39,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   readOnly = false,
   allowPaste = false,
 }) => {
+  const normalizedAllowed = (
+    allowedLanguages && allowedLanguages.length > 0
+      ? allowedLanguages.map((l) => l.toLowerCase())
+      : ['python', 'java', 'cpp', 'c']
+  );
+  const availableOptions = LANGUAGE_OPTIONS.filter((opt) =>
+    normalizedAllowed.includes(opt.value)
+  );
   const [selectedLanguage, setSelectedLanguage] = useState(language);
   const [code, setCode] = useState(initialCode);
   const [fontSize, setFontSize] = useState(14);
@@ -168,10 +185,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             disabled={readOnly}
             className="bg-[#141738] border border-purple-500/30 text-purple-200 text-xs font-mono rounded-lg px-2.5 py-1 focus:outline-none focus:border-purple-400 cursor-pointer"
           >
-            <option value="python">Python 3.13</option>
-            <option value="java">Java 26</option>
-            <option value="cpp">C++ (GCC)</option>
-            <option value="c">C (GCC)</option>
+            {availableOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
 
           {/* Font Size Selector */}

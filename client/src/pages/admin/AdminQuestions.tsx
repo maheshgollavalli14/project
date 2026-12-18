@@ -18,8 +18,18 @@ import {
   CheckCircle2,
   FileQuestion,
   HelpCircle,
-  AlertCircle
+  AlertCircle,
+  Pencil,
+  Gauge,
+  Lightbulb
 } from 'lucide-react';
+
+const OPTIMIZATION_LANGUAGES = [
+  { id: 'python', label: 'Python' },
+  { id: 'c', label: 'C' },
+  { id: 'cpp', label: 'C++' },
+  { id: 'java', label: 'Java' },
+] as const;
 
 interface QuestionOptionInput {
   text: string;
@@ -30,8 +40,55 @@ interface TestCaseInput {
   input: string;
   expectedOutput: string;
   isPublic: boolean;
+  isPerformance?: boolean;
+  inputSize?: number | string;
   weight: number;
 }
+
+interface HintInput {
+  order: number;
+  text: string;
+  penalty: number;
+}
+
+const createEmptyFormData = (roundId = '') => ({
+  roundId,
+  title: '',
+  description: '',
+  type: 'OPTIMIZATION', // OPTIMIZATION | MCQ | OUTPUT_PREDICTION | JUMBLED | DEBUGGING | CODING
+  difficulty: 'MEDIUM',
+  points: 25,
+  timeLimitMs: 2000,
+  memoryLimitMb: 128,
+  constraints: '',
+  inputFormat: '',
+  outputFormat: '',
+  initialTimeComplexity: 'O(n^2)',
+  targetTimeComplexity: 'O(n)',
+  initialSpaceComplexity: '',
+  targetSpaceComplexity: '',
+  allowedLanguageList: ['python', 'c', 'cpp', 'java'] as string[],
+  starterCodes: {
+    python: '',
+    c: '',
+    cpp: '',
+    java: '',
+  } as Record<string, string>,
+  hints: [] as HintInput[],
+  initialCode: '',
+  expectedOutput: '',
+  // Round 1 Legacy MCQ 4-Options
+  options: [
+    { text: '', isCorrect: true },
+    { text: '', isCorrect: false },
+    { text: '', isCorrect: false },
+    { text: '', isCorrect: false },
+  ] as QuestionOptionInput[],
+  // Test Cases
+  testCases: [
+    { input: '', expectedOutput: '', isPublic: true, isPerformance: false, inputSize: '', weight: 1 },
+  ] as TestCaseInput[],
+});
 
 export const AdminQuestions: React.FC = () => {
   const [questions, setQuestions] = useState<any[]>([]);
@@ -39,33 +96,12 @@ export const AdminQuestions: React.FC = () => {
   const [selectedRoundId, setSelectedRoundId] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+  const [activeStarterLang, setActiveStarterLang] = useState<string>('python');
   const [isSeeding, setIsSeeding] = useState(false);
 
   // Form State
-  const [formData, setFormData] = useState({
-    roundId: '',
-    title: '',
-    description: '',
-    type: 'MCQ', // MCQ | OUTPUT_PREDICTION | JUMBLED | DEBUGGING | CODING
-    difficulty: 'EASY',
-    points: 5,
-    timeLimitMs: 2000,
-    memoryLimitMb: 128,
-    constraints: '',
-    initialCode: '',
-    expectedOutput: '',
-    // Round 1 MCQ 4-Options
-    options: [
-      { text: '', isCorrect: true },
-      { text: '', isCorrect: false },
-      { text: '', isCorrect: false },
-      { text: '', isCorrect: false },
-    ] as QuestionOptionInput[],
-    // Round 2 & 3 Dynamic Test Cases
-    testCases: [
-      { input: '', expectedOutput: '', isPublic: true, weight: 1 },
-    ] as TestCaseInput[],
-  });
+  const [formData, setFormData] = useState(() => createEmptyFormData());
 
   const loadQuestions = async () => {
     try {
@@ -110,9 +146,9 @@ export const AdminQuestions: React.FC = () => {
         return {
           ...prev,
           roundId,
-          type: 'MCQ',
-          points: 5,
-          difficulty: 'EASY',
+          type: 'OPTIMIZATION',
+          points: 25,
+          difficulty: 'MEDIUM',
           expectedOutput: '',
         };
       } else if (rNum === 2) {
@@ -136,10 +172,95 @@ export const AdminQuestions: React.FC = () => {
     });
   };
 
+  const handleOpenCreateModal = () => {
+    setEditingQuestionId(null);
+    const targetRoundId = selectedRoundId || rounds[0]?.id || '';
+    const base = createEmptyFormData(targetRoundId);
+    const rNum = rounds.find((r) => r.id === targetRoundId)?.roundNumber || 1;
+    if (rNum === 2) {
+      base.type = 'JUMBLED';
+      base.points = 25;
+      base.difficulty = 'MEDIUM';
+    } else if (rNum === 3) {
+      base.type = 'CODING';
+      base.points = 50;
+      base.difficulty = 'HARD';
+    }
+    setFormData(base);
+    setActiveStarterLang('python');
+    setModalOpen(true);
+  };
+
+  const handleOpenEditModal = (q: any) => {
+    const parsedLangs = String(q.allowedLanguages || 'python,c,cpp,java')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => ['python', 'c', 'cpp', 'java'].includes(s));
+    const allowedList = parsedLangs.length > 0 ? parsedLangs : ['python', 'c', 'cpp', 'java'];
+    const rawStarter = (q.starterCodes && typeof q.starterCodes === 'object') ? q.starterCodes : {};
+    const starterCodes: Record<string, string> = {
+      python: rawStarter.python || (allowedList.includes('python') ? q.initialCode || '' : ''),
+      c: rawStarter.c || '',
+      cpp: rawStarter.cpp || '',
+      java: rawStarter.java || '',
+    };
+    const hints: HintInput[] = Array.isArray(q.hints)
+      ? q.hints.slice(0, 3).map((h: any, idx: number) => ({
+          order: idx + 1,
+          text: h.text || '',
+          penalty: Number(h.penalty ?? 0),
+        }))
+      : [];
+
+    setEditingQuestionId(q.id);
+    setFormData({
+      roundId: q.roundId,
+      title: q.title || '',
+      description: q.description || '',
+      type: q.type || 'OPTIMIZATION',
+      difficulty: q.difficulty || 'MEDIUM',
+      points: Number(q.points ?? 25),
+      timeLimitMs: Number(q.timeLimitMs ?? 2000),
+      memoryLimitMb: Number(q.memoryLimitMb ?? 128),
+      constraints: q.constraints || '',
+      inputFormat: q.inputFormat || '',
+      outputFormat: q.outputFormat || '',
+      initialTimeComplexity: q.initialTimeComplexity || '',
+      targetTimeComplexity: q.targetTimeComplexity || '',
+      initialSpaceComplexity: q.initialSpaceComplexity || '',
+      targetSpaceComplexity: q.targetSpaceComplexity || '',
+      allowedLanguageList: allowedList,
+      starterCodes,
+      hints,
+      initialCode: q.initialCode || '',
+      expectedOutput: q.expectedOutput || '',
+      options: Array.isArray(q.options) && q.options.length > 0
+        ? q.options.map((o: any) => ({ text: o.text || '', isCorrect: Boolean(o.isCorrect) }))
+        : [
+            { text: '', isCorrect: true },
+            { text: '', isCorrect: false },
+            { text: '', isCorrect: false },
+            { text: '', isCorrect: false },
+          ],
+      testCases: Array.isArray(q.testCases) && q.testCases.length > 0
+        ? q.testCases.map((tc: any) => ({
+            input: tc.input || '',
+            expectedOutput: tc.expectedOutput || '',
+            isPublic: Boolean(tc.isPublic),
+            isPerformance: Boolean(tc.isPerformance),
+            inputSize: tc.inputSize ?? '',
+            weight: Number(tc.weight ?? 1),
+          }))
+        : [{ input: '', expectedOutput: '', isPublic: true, isPerformance: false, inputSize: '', weight: 1 }],
+    });
+    setActiveStarterLang(allowedList[0] || 'python');
+    setModalOpen(true);
+  };
+
   const handleSeedTemplate = async (roundNumber: number) => {
     const confirmMsg = `This will populate the official question pack for Round ${roundNumber}:\n` +
       (roundNumber === 1
-        ? '• 25 Competitive MCQ Bits (4 options each)\n• 2 Output Prediction Code Challenges'
+        ? '• 3 Multi-Language Code Optimization Challenges (Python, C, C++, Java)\n• Sequential Hints + Performance & Large-Input Test Cases'
         : roundNumber === 2
         ? '• 4 Problems with Pre-given Jumbled & Buggy Code'
         : '• 3 Grand Finale Scenarios with Full Test Suites') +
@@ -182,6 +303,41 @@ export const AdminQuestions: React.FC = () => {
         expectedOutput: formData.expectedOutput,
       };
 
+      if (formData.type === 'OPTIMIZATION') {
+        if (formData.allowedLanguageList.length === 0) {
+          alert('Enable at least one programming language (Python, C, C++, or Java).');
+          return;
+        }
+        const filteredStarterCodes: Record<string, string> = {};
+        for (const lang of formData.allowedLanguageList) {
+          const codeStr = (formData.starterCodes[lang] || '').trim();
+          if (!codeStr) {
+            alert(`Please provide the initial starter code for enabled language: ${lang.toUpperCase()}`);
+            setActiveStarterLang(lang);
+            return;
+          }
+          filteredStarterCodes[lang] = formData.starterCodes[lang];
+        }
+
+        payload.inputFormat = formData.inputFormat;
+        payload.outputFormat = formData.outputFormat;
+        payload.initialTimeComplexity = formData.initialTimeComplexity;
+        payload.targetTimeComplexity = formData.targetTimeComplexity;
+        payload.initialSpaceComplexity = formData.initialSpaceComplexity || undefined;
+        payload.targetSpaceComplexity = formData.targetSpaceComplexity || undefined;
+        payload.allowedLanguages = formData.allowedLanguageList.join(',');
+        payload.starterCodes = filteredStarterCodes;
+        payload.initialCode = filteredStarterCodes[formData.allowedLanguageList[0]] || '';
+        payload.hints = formData.hints
+          .slice(0, 3)
+          .filter((h) => h.text.trim().length > 0)
+          .map((h, idx) => ({
+            order: idx + 1,
+            text: h.text.trim(),
+            penalty: Math.max(0, Number(h.penalty) || 0),
+          }));
+      }
+
       // If Round 1 MCQ
       if (formData.type === 'MCQ') {
         const validOptions = formData.options.filter((o) => o.text.trim().length > 0);
@@ -196,42 +352,34 @@ export const AdminQuestions: React.FC = () => {
         }));
       }
 
-      // If Round 2 or Round 3 with Test Cases
-      if (['CODING', 'DEBUGGING', 'JUMBLED'].includes(formData.type)) {
-        const validCases = formData.testCases.filter(
-          (tc) => tc.input.trim().length > 0 && tc.expectedOutput.trim().length > 0
-        );
+      // If Optimization, Round 2, or Round 3 with Test Cases
+      if (['OPTIMIZATION', 'CODING', 'DEBUGGING', 'JUMBLED'].includes(formData.type)) {
+        const validCases = formData.testCases
+          .filter((tc) => tc.input.trim().length > 0 || tc.expectedOutput.trim().length > 0)
+          .map((tc) => ({
+            input: tc.input,
+            expectedOutput: tc.expectedOutput,
+            isPublic: Boolean(tc.isPublic),
+            isPerformance: Boolean(tc.isPerformance),
+            inputSize: tc.inputSize !== '' && tc.inputSize !== undefined ? Number(tc.inputSize) : undefined,
+            weight: Number(tc.weight) || 1,
+          }));
         if (validCases.length > 0) {
           payload.testCases = validCases;
         }
       }
 
-      await api.post('/api/admin/questions', payload);
+      if (editingQuestionId) {
+        await api.patch(`/api/admin/questions/${editingQuestionId}`, payload);
+      } else {
+        await api.post('/api/admin/questions', payload);
+      }
       setModalOpen(false);
-      // Reset form
-      setFormData({
-        roundId: rounds[0]?.id || '',
-        title: '',
-        description: '',
-        type: 'MCQ',
-        difficulty: 'EASY',
-        points: 5,
-        timeLimitMs: 2000,
-        memoryLimitMb: 128,
-        constraints: '',
-        initialCode: '',
-        expectedOutput: '',
-        options: [
-          { text: '', isCorrect: true },
-          { text: '', isCorrect: false },
-          { text: '', isCorrect: false },
-          { text: '', isCorrect: false },
-        ],
-        testCases: [{ input: '', expectedOutput: '', isPublic: true, weight: 1 }],
-      });
+      setEditingQuestionId(null);
+      setFormData(createEmptyFormData(rounds[0]?.id || ''));
       await loadQuestions();
     } catch (err: any) {
-      alert(err.message || 'Failed to create question');
+      alert(err.message || 'Failed to save question');
     }
   };
 
@@ -259,17 +407,14 @@ export const AdminQuestions: React.FC = () => {
             <h1 className="text-2xl font-black text-white">Contest Question Bank &amp; Round Architect</h1>
           </div>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-            Configure round-specific question structures: <strong>Round 1</strong> (20–30 Bits + 2 Output Predictions), <strong>Round 2</strong> (Pre-given Jumbled Code with 3–5 Problems), and <strong>Round 3</strong> (Scenario-based Algorithmic Suite).
+            Configure round-specific question structures: <strong>Round 1</strong> (Multi-Language Code Optimization), <strong>Round 2</strong> (Pre-given Jumbled Code with 3–5 Problems), and <strong>Round 3</strong> (Scenario-based Algorithmic Suite).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <GradientButton
             size="sm"
-            onClick={() => {
-              handleSelectFormRound(selectedRoundId || rounds[0]?.id || '');
-              setModalOpen(true);
-            }}
+            onClick={handleOpenCreateModal}
             leftIcon={<Plus className="w-4 h-4" />}
           >
             Create Question
@@ -323,10 +468,10 @@ export const AdminQuestions: React.FC = () => {
             disabled={isSeeding}
             onClick={() => handleSeedTemplate(1)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold text-purple-300 bg-purple-950/40 border border-purple-500/30 hover:bg-purple-900/50 hover:text-white transition-colors disabled:opacity-50"
-            title="Load 25 Bits + 2 Output Predictions"
+            title="Load 3 Multi-Language Code Optimization Challenges"
           >
             <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-            <span>Round 1 Pack (25 Bits + 2 Out)</span>
+            <span>Round 1 Pack (3 Optimization)</span>
           </button>
 
           <button
@@ -354,9 +499,9 @@ export const AdminQuestions: React.FC = () => {
       {/* Round Info Callout Banner based on Current Filter */}
       {currentRoundNum === 1 && (
         <div className="p-4 rounded-2xl bg-purple-950/30 border border-purple-500/25 flex items-start gap-3 text-xs text-purple-200">
-          <ListChecks className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
+          <Gauge className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
           <div>
-            <strong>Round 1 Specifications:</strong> Rapid Code &amp; Logic Sprint consisting of 20–30 Rapid Bits (Multiple Choice with 4 options and 1 correct answer) + 2 Output Prediction challenges where candidates write the exact output for the given code.
+            <strong>Round 1 Specifications:</strong> Multi-Language Optimization Programming Round supporting Python, C, C++, and Java. Provide an initial inefficient program per enabled language, target complexity, up to 3 sequential penalty hints, and public + hidden performance test cases.
           </div>
         </div>
       )}
@@ -396,7 +541,7 @@ export const AdminQuestions: React.FC = () => {
             </div>
 
             <div className="pt-3 border-t border-purple-500/15 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-3 font-mono">
+              <div className="flex flex-wrap items-center gap-2 font-mono">
                 <span className="text-purple-300 font-bold">{q.points} Points</span>
                 {q.type === 'MCQ' && (
                   <span className="text-slate-400">{q.options?.length || 0} Options</span>
@@ -404,11 +549,27 @@ export const AdminQuestions: React.FC = () => {
                 {q.type === 'OUTPUT_PREDICTION' && (
                   <span className="text-indigo-400">Written Output</span>
                 )}
+                {q.type === 'OPTIMIZATION' && (
+                  <>
+                    <span className="text-cyan-300">{q.allowedLanguages}</span>
+                    {q.targetTimeComplexity && (
+                      <span className="text-emerald-400">{q.initialTimeComplexity || '?'} → {q.targetTimeComplexity}</span>
+                    )}
+                    <span className="text-slate-400">{q.testCases?.length || 0} Tests</span>
+                  </>
+                )}
                 {['CODING', 'DEBUGGING', 'JUMBLED'].includes(q.type) && (
                   <span className="text-slate-400">{q.testCases?.length || 0} Testcases</span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={() => handleOpenEditModal(q)}
+                  className="p-1.5 text-slate-400 hover:text-purple-300 transition-colors"
+                  title="Edit Question"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
                 <button
                   onClick={() => handleDelete(q.id)}
                   className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors"
@@ -438,12 +599,20 @@ export const AdminQuestions: React.FC = () => {
           <div className="bg-[#101228] border border-purple-500/30 rounded-3xl p-6 max-w-3xl w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-purple-500/15">
               <div>
-                <h3 className="text-lg font-bold text-white">Create Round Question</h3>
+                <h3 className="text-lg font-bold text-white">
+                  {editingQuestionId ? 'Edit Round Question' : 'Create Round Question'}
+                </h3>
                 <span className="text-xs font-mono text-purple-400">
                   Target: Round {activeRoundNum} ({activeRound?.title || 'Contest'})
                 </span>
               </div>
-              <button onClick={() => setModalOpen(false)} className="text-slate-400 hover:text-white">
+              <button
+                onClick={() => {
+                  setModalOpen(false);
+                  setEditingQuestionId(null);
+                }}
+                className="text-slate-400 hover:text-white"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -475,8 +644,9 @@ export const AdminQuestions: React.FC = () => {
                   >
                     {activeRoundNum === 1 && (
                       <>
-                        <option value="MCQ">Round 1: Rapid Bit (MCQ with 4 Options)</option>
-                        <option value="OUTPUT_PREDICTION">Round 1: Output Prediction (Write-in)</option>
+                        <option value="OPTIMIZATION">Round 1: Multi-Language Code Optimization</option>
+                        <option value="MCQ">Legacy: Rapid Bit (MCQ)</option>
+                        <option value="OUTPUT_PREDICTION">Legacy: Output Prediction</option>
                       </>
                     )}
                     {activeRoundNum === 2 && (
@@ -511,7 +681,9 @@ export const AdminQuestions: React.FC = () => {
                   value={formData.title}
                   onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                   placeholder={
-                    formData.type === 'MCQ'
+                    formData.type === 'OPTIMIZATION'
+                      ? 'e.g. Opt #1: Target Pair Count'
+                      : formData.type === 'MCQ'
                       ? 'e.g. Bit #1: Bitwise XOR Invariant'
                       : formData.type === 'OUTPUT_PREDICTION'
                       ? 'e.g. Output Prediction #1: Closure Scoping'
@@ -543,6 +715,232 @@ export const AdminQuestions: React.FC = () => {
                   className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
                 />
               </div>
+
+              {/* DYNAMIC FIELD: Optimization Question Configuration */}
+              {formData.type === 'OPTIMIZATION' && (
+                <div className="space-y-4">
+                  {/* Input & Output Formats */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-slate-300 mb-1 font-semibold">Input Format</label>
+                      <textarea
+                        rows={2}
+                        value={formData.inputFormat}
+                        onChange={(e) => setFormData({ ...formData, inputFormat: e.target.value })}
+                        placeholder="First line contains N and target..."
+                        className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300 mb-1 font-semibold">Output Format</label>
+                      <textarea
+                        rows={2}
+                        value={formData.outputFormat}
+                        onChange={(e) => setFormData({ ...formData, outputFormat: e.target.value })}
+                        placeholder="Print a single integer..."
+                        className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Complexity Targets */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-2xl bg-[#0d0f24] border border-purple-500/20">
+                    <div>
+                      <label className="block text-amber-300 mb-1 font-semibold">Initial Time Complexity</label>
+                      <input
+                        type="text"
+                        value={formData.initialTimeComplexity}
+                        onChange={(e) => setFormData({ ...formData, initialTimeComplexity: e.target.value })}
+                        placeholder="e.g. O(n^2)"
+                        className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-emerald-300 mb-1 font-semibold">Target Time Complexity</label>
+                      <input
+                        type="text"
+                        value={formData.targetTimeComplexity}
+                        onChange={(e) => setFormData({ ...formData, targetTimeComplexity: e.target.value })}
+                        placeholder="e.g. O(n)"
+                        className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1 font-semibold">Initial Space (Optional)</label>
+                      <input
+                        type="text"
+                        value={formData.initialSpaceComplexity}
+                        onChange={(e) => setFormData({ ...formData, initialSpaceComplexity: e.target.value })}
+                        placeholder="e.g. O(1)"
+                        className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 mb-1 font-semibold">Target Space (Optional)</label>
+                      <input
+                        type="text"
+                        value={formData.targetSpaceComplexity}
+                        onChange={(e) => setFormData({ ...formData, targetSpaceComplexity: e.target.value })}
+                        placeholder="e.g. O(n)"
+                        className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Enabled Languages & Independent Starter Codes */}
+                  <div className="p-4 rounded-2xl bg-[#0d0f24] border border-purple-500/20 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-purple-300">Enabled Programming Languages &amp; Initial Programs:</span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {OPTIMIZATION_LANGUAGES.map((lang) => {
+                          const enabled = formData.allowedLanguageList.includes(lang.id);
+                          return (
+                            <label key={lang.id} className="flex items-center gap-1.5 cursor-pointer text-slate-200 font-mono">
+                              <input
+                                type="checkbox"
+                                checked={enabled}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...formData.allowedLanguageList, lang.id]
+                                    : formData.allowedLanguageList.filter((l) => l !== lang.id);
+                                  setFormData({ ...formData, allowedLanguageList: next });
+                                  if (e.target.checked) {
+                                    setActiveStarterLang(lang.id);
+                                  } else if (activeStarterLang === lang.id && next.length > 0) {
+                                    setActiveStarterLang(next[0]);
+                                  }
+                                }}
+                                className="rounded text-purple-600 focus:ring-purple-500"
+                              />
+                              <span>{lang.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {formData.allowedLanguageList.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {formData.allowedLanguageList.map((lang) => {
+                            const hasCode = Boolean((formData.starterCodes[lang] || '').trim());
+                            return (
+                              <button
+                                key={lang}
+                                type="button"
+                                onClick={() => setActiveStarterLang(lang)}
+                                className={`px-3 py-1 rounded-lg font-mono text-[11px] font-bold transition-colors border ${
+                                  activeStarterLang === lang
+                                    ? 'bg-purple-600 text-white border-purple-400'
+                                    : 'bg-[#141738] text-slate-300 border-purple-500/20 hover:text-white'
+                                }`}
+                              >
+                                {lang.toUpperCase()} {!hasCode && '• empty'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <textarea
+                          rows={7}
+                          value={formData.starterCodes[activeStarterLang] || ''}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              starterCodes: {
+                                ...formData.starterCodes,
+                                [activeStarterLang]: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder={`Provide working inefficient ${activeStarterLang.toUpperCase()} starter program...`}
+                          className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono text-xs"
+                        />
+                        <p className="text-[11px] text-slate-400">
+                          Each enabled language has its own independent starter code (no auto-translation).
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sequential Hints (Max 3) */}
+                  <div className="p-4 rounded-2xl bg-[#0d0f24] border border-purple-500/20 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-amber-300 flex items-center gap-1.5">
+                        <Lightbulb className="w-4 h-4" />
+                        Sequential Hints (Max 3):
+                      </span>
+                      {formData.hints.length < 3 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData({
+                              ...formData,
+                              hints: [
+                                ...formData.hints,
+                                { order: formData.hints.length + 1, text: '', penalty: 3 },
+                              ],
+                            })
+                          }
+                          className="text-xs text-amber-300 hover:text-amber-200 font-semibold flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Hint
+                        </button>
+                      )}
+                    </div>
+                    {formData.hints.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">No hints configured. Click &quot;Add Hint&quot; to add up to 3 sequential hints with score penalties.</p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {formData.hints.map((hint, idx) => (
+                          <div key={idx} className="p-3 rounded-xl bg-[#141738] border border-purple-500/20 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-amber-300">Hint #{idx + 1}</span>
+                              <div className="flex items-center gap-2">
+                                <label className="text-[11px] text-slate-300">Penalty Points:</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={hint.penalty}
+                                  onChange={(e) => {
+                                    const updated = [...formData.hints];
+                                    updated[idx].penalty = Math.max(0, Number(e.target.value));
+                                    setFormData({ ...formData, hints: updated });
+                                  }}
+                                  className="w-20 bg-[#0e1026] border border-purple-500/25 rounded-lg px-2 py-1 text-white font-mono text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = formData.hints
+                                      .filter((_, i) => i !== idx)
+                                      .map((h, i) => ({ ...h, order: i + 1 }));
+                                    setFormData({ ...formData, hints: updated });
+                                  }}
+                                  className="text-rose-400 hover:text-rose-300"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="text"
+                              value={hint.text}
+                              onChange={(e) => {
+                                const updated = [...formData.hints];
+                                updated[idx].text = e.target.value;
+                                setFormData({ ...formData, hints: updated });
+                              }}
+                              placeholder={`Hint ${idx + 1} guidance text...`}
+                              className="w-full bg-[#0e1026] border border-purple-500/15 rounded-lg px-3 py-1.5 text-white text-xs"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* DYNAMIC FIELD: Round 1 MCQ 4-Options Builder */}
               {formData.type === 'MCQ' && (
@@ -624,8 +1022,8 @@ export const AdminQuestions: React.FC = () => {
                 </div>
               )}
 
-              {/* DYNAMIC FIELD: Round 2 & Round 3 Test Suite Builder */}
-              {['JUMBLED', 'DEBUGGING', 'CODING'].includes(formData.type) && (
+              {/* DYNAMIC FIELD: Optimization, Round 2 & Round 3 Test Suite Builder */}
+              {['OPTIMIZATION', 'JUMBLED', 'DEBUGGING', 'CODING'].includes(formData.type) && (
                 <div className="p-4 rounded-2xl bg-[#0d0f24] border border-purple-500/20 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-purple-300">Test Cases Suite:</span>
@@ -636,7 +1034,7 @@ export const AdminQuestions: React.FC = () => {
                           ...formData,
                           testCases: [
                             ...formData.testCases,
-                            { input: '', expectedOutput: '', isPublic: false, weight: 1 },
+                            { input: '', expectedOutput: '', isPublic: false, isPerformance: false, inputSize: '', weight: 1 },
                           ],
                         })
                       }
@@ -653,9 +1051,9 @@ export const AdminQuestions: React.FC = () => {
                         key={idx}
                         className="p-3 rounded-xl bg-[#141738] border border-purple-500/20 space-y-2"
                       >
-                        <div className="flex items-center justify-between text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                           <span className="font-mono text-purple-300 font-bold">Case #{idx + 1}</span>
-                          <div className="flex items-center gap-3">
+                          <div className="flex flex-wrap items-center gap-3">
                             <label className="flex items-center gap-1.5 cursor-pointer text-slate-300">
                               <input
                                 type="checkbox"
@@ -669,6 +1067,39 @@ export const AdminQuestions: React.FC = () => {
                               />
                               <span>Public Sample</span>
                             </label>
+
+                            {formData.type === 'OPTIMIZATION' && (
+                              <>
+                                <label className="flex items-center gap-1.5 cursor-pointer text-cyan-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(tc.isPerformance)}
+                                    onChange={(e) => {
+                                      const updated = [...formData.testCases];
+                                      updated[idx].isPerformance = e.target.checked;
+                                      setFormData({ ...formData, testCases: updated });
+                                    }}
+                                    className="rounded text-cyan-500 focus:ring-cyan-500"
+                                  />
+                                  <span>Performance / Large Input</span>
+                                </label>
+                                <div className="flex items-center gap-1 text-slate-300">
+                                  <span>N:</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={tc.inputSize ?? ''}
+                                    onChange={(e) => {
+                                      const updated = [...formData.testCases];
+                                      updated[idx].inputSize = e.target.value;
+                                      setFormData({ ...formData, testCases: updated });
+                                    }}
+                                    placeholder="Size"
+                                    className="w-20 bg-[#0e1026] border border-purple-500/15 rounded px-2 py-0.5 text-white font-mono text-[11px]"
+                                  />
+                                </div>
+                              </>
+                            )}
 
                             {formData.testCases.length > 1 && (
                               <button
@@ -715,10 +1146,10 @@ export const AdminQuestions: React.FC = () => {
                 </div>
               )}
 
-              {/* Points, Difficulty, Time Limit, Constraints */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {/* Points, Difficulty, Time Limit, Memory Limit, Constraints */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1 font-semibold">Points</label>
+                  <label className="block text-slate-300 mb-1 font-semibold">Max Points</label>
                   <input
                     type="number"
                     value={formData.points}
@@ -744,6 +1175,16 @@ export const AdminQuestions: React.FC = () => {
                     type="number"
                     value={formData.timeLimitMs}
                     onChange={(e) => setFormData({ ...formData, timeLimitMs: Number(e.target.value) })}
+                    className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1 font-semibold">Memory Limit (MB)</label>
+                  <input
+                    type="number"
+                    min={16}
+                    value={formData.memoryLimitMb}
+                    onChange={(e) => setFormData({ ...formData, memoryLimitMb: Number(e.target.value) })}
                     className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white font-mono"
                   />
                 </div>

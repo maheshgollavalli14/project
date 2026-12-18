@@ -9,7 +9,7 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
   let round1Id: string;
   let round2Id: string;
   let round3Id: string;
-  let outputPredictionQuestionId: string;
+  let optQuestionId: string;
 
   beforeAll(async () => {
     // Clear sessions for test users
@@ -62,7 +62,7 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
     });
   });
 
-  it('1. Admin seeds Round 1 Template Pack (25 MCQ Bits + 2 Output Predictions = 27 questions)', async () => {
+  it('1. Admin seeds Round 1 Template Pack (3 Multi-Language Optimization Problems)', async () => {
     const res = await request(app)
       .post('/api/admin/questions/seed-template')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -70,32 +70,25 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.createdCount).toBe(27);
+    expect(res.body.data.createdCount).toBe(3);
 
     // Verify in DB
     const questions = await prisma.question.findMany({
       where: { roundId: round1Id },
-      include: { options: true },
+      include: { testCases: true },
       orderBy: { orderNumber: 'asc' },
     });
-    expect(questions.length).toBe(27);
+    expect(questions.length).toBe(3);
+    optQuestionId = questions[0].id;
+    expect(questions[0].allowedLanguages).toBe('python,c,cpp,java');
 
-    const mcqs = questions.filter((q) => q.type === 'MCQ');
-    const outputs = questions.filter((q) => q.type === 'OUTPUT_PREDICTION');
-
-    expect(mcqs.length).toBe(25);
-    expect(outputs.length).toBe(2);
-
-    // Verify MCQ has 4 options each
-    for (const mcq of mcqs) {
-      expect(mcq.options.length).toBe(4);
-      const correct = mcq.options.filter((o) => o.isCorrect);
-      expect(correct.length).toBe(1);
+    for (const q of questions) {
+      expect(q.type).toBe('OPTIMIZATION');
+      expect(q.allowedLanguages.length).toBeGreaterThan(0);
+      expect(q.testCases.length).toBeGreaterThanOrEqual(3);
+      expect(q.starterCodes).toBeTruthy();
+      expect(q.hints).toBeTruthy();
     }
-
-    // Save one output prediction ID for testing written submission
-    outputPredictionQuestionId = outputs[0].id;
-    expect(outputs[0].expectedOutput).toBe('[4, 4, 4]');
   });
 
   it('2. Admin seeds Round 2 Template Pack (4 Jumbled & Buggy Problems)', async () => {
@@ -142,40 +135,56 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
     }
   });
 
-  it('4. Participant submits written output prediction to Round 1 problem -> ACCEPTED in DB, SUBMITTED to participant', async () => {
+  it('4. Participant submits valid optimized Python solution to Round 1 problem -> ACCEPTED in DB, SUBMITTED to participant', async () => {
+    const optimalPython = `import sys
+from collections import Counter
+
+def count_pairs(nums, target):
+    seen = Counter()
+    ans = 0
+    for x in nums:
+        ans += seen[target - x]
+        seen[x] += 1
+    return ans
+
+def solve():
+    data = sys.stdin.read().split()
+    if not data:
+        return
+    n = int(data[0])
+    target = int(data[1])
+    nums = [int(x) for x in data[2:2+n]]
+    print(count_pairs(nums, target))
+
+if __name__ == '__main__':
+    solve()
+`;
     const res = await request(app)
-      .post(`/api/questions/${outputPredictionQuestionId}/submit`)
+      .post(`/api/questions/${optQuestionId}/submit`)
       .set('Authorization', `Bearer ${participantToken}`)
-      .send({ code: '[4, 4, 4]' });
+      .send({ code: optimalPython, language: 'python' });
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
     expect(res.body.data.status).toBe('SUBMITTED');
+    expect(res.body.data.isQuestionSubmitted).toBe(true);
 
     // Authoritative internal evaluation in DB
     const sub = await prisma.submission.findFirst({
       where: { id: res.body.data.submissionId },
     });
     expect(sub?.status).toBe('ACCEPTED');
-    expect(sub?.score).toBe(15);
+    expect(sub?.score).toBeGreaterThan(0);
   });
 
-  it('5. Participant submits incorrect written output -> WRONG_ANSWER in DB, SUBMITTED to participant', async () => {
+  it('5. Duplicate submission on locked Round 1 optimization question is rejected with 409', async () => {
     const res = await request(app)
-      .post(`/api/questions/${outputPredictionQuestionId}/submit`)
+      .post(`/api/questions/${optQuestionId}/submit`)
       .set('Authorization', `Bearer ${participantToken}`)
-      .send({ code: '[0, 2, 4]' });
+      .send({ code: 'print(0)', language: 'python' });
 
-    expect(res.status).toBe(201);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data.status).toBe('SUBMITTED');
-
-    // Authoritative internal evaluation in DB
-    const sub = await prisma.submission.findFirst({
-      where: { id: res.body.data.submissionId },
-    });
-    expect(sub?.status).toBe('WRONG_ANSWER');
-    expect(sub?.score).toBe(0);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('QUESTION_ALREADY_SUBMITTED');
   });
 
   it('6. Participant clicks Final Submit -> Round finalized and locks released', async () => {

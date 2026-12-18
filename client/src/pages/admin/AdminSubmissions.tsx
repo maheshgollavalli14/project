@@ -23,6 +23,10 @@ interface SubmissionItem {
   id: string;
   status: string;
   score: number;
+  passedTests?: number;
+  totalTests?: number;
+  hintPenalty?: number;
+  evaluationMetadata?: any;
   runtimeMs: number | null;
   memoryKb: number | null;
   language: string | null;
@@ -257,6 +261,11 @@ export const AdminSubmissions: React.FC = () => {
                         <span className="text-[10px] text-slate-500 font-mono">
                           {' '}/ {sub.question.points}
                         </span>
+                        {typeof sub.hintPenalty === 'number' && sub.hintPenalty > 0 && (
+                          <div className="text-[10px] font-mono text-amber-400">
+                            -{sub.hintPenalty} hint
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-4 font-mono text-[11px] text-purple-300 uppercase">
@@ -374,6 +383,65 @@ export const AdminSubmissions: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {selectedSubmission.evaluationMetadata?.mode === 'OPTIMIZATION' && (
+                <div className="p-4 rounded-xl bg-purple-950/25 border border-purple-500/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-purple-300 uppercase tracking-wider">
+                      Optimization Evaluation Breakdown
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-purple-900/40 border border-purple-500/30 text-[11px] font-mono text-purple-200">
+                      Tier: {selectedSubmission.evaluationMetadata.efficiencyTier || 'N/A'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                    <div className="bg-[#0d0f24] p-2.5 rounded-lg border border-purple-500/15">
+                      <div className="text-[10px] text-slate-400">Tests Passed</div>
+                      <div className="font-mono font-bold text-white mt-0.5">
+                        {selectedSubmission.evaluationMetadata.passedTests ?? selectedSubmission.passedTests ?? 0} / {selectedSubmission.evaluationMetadata.totalTests ?? selectedSubmission.totalTests ?? 0}
+                      </div>
+                    </div>
+                    <div className="bg-[#0d0f24] p-2.5 rounded-lg border border-purple-500/15">
+                      <div className="text-[10px] text-slate-400">Correctness</div>
+                      <div className="font-mono font-bold text-emerald-400 mt-0.5">
+                        +{selectedSubmission.evaluationMetadata.correctnessScore ?? 0}
+                      </div>
+                    </div>
+                    <div className="bg-[#0d0f24] p-2.5 rounded-lg border border-purple-500/15">
+                      <div className="text-[10px] text-slate-400">Efficiency</div>
+                      <div className="font-mono font-bold text-cyan-300 mt-0.5">
+                        +{selectedSubmission.evaluationMetadata.efficiencyScore ?? 0}
+                      </div>
+                    </div>
+                    <div className="bg-[#0d0f24] p-2.5 rounded-lg border border-purple-500/15">
+                      <div className="text-[10px] text-slate-400">Hint Penalties</div>
+                      <div className="font-mono font-bold text-amber-400 mt-0.5">
+                        -{selectedSubmission.evaluationMetadata.totalHintPenalty ?? selectedSubmission.hintPenalty ?? 0} ({selectedSubmission.evaluationMetadata.unlockedHintsCount ?? 0} hints)
+                      </div>
+                    </div>
+                    <div className="bg-[#0d0f24] p-2.5 rounded-lg border border-purple-500/15">
+                      <div className="text-[10px] text-slate-400">Final Score</div>
+                      <div className="font-mono font-bold text-purple-300 mt-0.5">
+                        {selectedSubmission.evaluationMetadata.finalScore ?? selectedSubmission.score} / {selectedSubmission.evaluationMetadata.maxScore ?? selectedSubmission.question.points}
+                      </div>
+                    </div>
+                  </div>
+                  {(selectedSubmission.evaluationMetadata.initialTimeComplexity ||
+                    selectedSubmission.evaluationMetadata.targetTimeComplexity) && (
+                    <div className="text-[11px] font-mono text-slate-300 flex flex-wrap gap-4">
+                      <span>
+                        Initial: <strong className="text-amber-300">{selectedSubmission.evaluationMetadata.initialTimeComplexity || '—'}</strong>
+                      </span>
+                      <span>
+                        Target: <strong className="text-emerald-300">{selectedSubmission.evaluationMetadata.targetTimeComplexity || '—'}</strong>
+                      </span>
+                      <span>
+                        Raw Earned: <strong className="text-purple-200">{selectedSubmission.evaluationMetadata.rawScoreBeforeHints ?? 0}</strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Code Snippet */}
               {selectedSubmission.code && (

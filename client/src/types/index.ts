@@ -4,9 +4,9 @@ export type ContestStatus = 'UPCOMING' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
 
 export type RoundStatus = 'UPCOMING' | 'ACTIVE' | 'COMPLETED';
 
-export type RoundType = 'MCQ_OUTPUT_CODING' | 'DEBUGGING_JUMBLED' | 'FINAL_CODING';
+export type RoundType = 'MCQ_OUTPUT_CODING' | 'OPTIMIZATION' | 'DEBUGGING_JUMBLED' | 'FINAL_CODING';
 
-export type QuestionType = 'MCQ' | 'OUTPUT_PREDICTION' | 'DEBUGGING' | 'JUMBLED' | 'CODING';
+export type QuestionType = 'MCQ' | 'OUTPUT_PREDICTION' | 'OPTIMIZATION' | 'DEBUGGING' | 'JUMBLED' | 'CODING';
 
 export type Difficulty = 'EASY' | 'MEDIUM' | 'HARD';
 
@@ -92,6 +92,15 @@ export interface TestCase {
   expectedOutput: string;
   isPublic: boolean;
   weight: number;
+  inputSize?: number | null;
+  isPerformance?: boolean;
+}
+
+export interface OptimizationHint {
+  order: number;
+  penalty: number;
+  unlocked: boolean;
+  text: string | null;
 }
 
 export interface Question {
@@ -108,7 +117,21 @@ export interface Question {
   initialCode?: string | null;
   expectedOutput?: string | null;
   constraints?: string | null;
+  inputFormat?: string | null;
+  outputFormat?: string | null;
+  initialTimeComplexity?: string | null;
+  targetTimeComplexity?: string | null;
+  initialSpaceComplexity?: string | null;
+  targetSpaceComplexity?: string | null;
+  starterCodes?: Record<string, string> | null;
   allowedLanguages: string;
+  allowedLanguageList?: string[];
+  languageDrafts?: Record<string, string>;
+  hints?: OptimizationHint[] | Array<{ order: number; text: string; penalty: number }> | null;
+  totalHintPenalty?: number;
+  isQuestionSubmitted?: boolean;
+  submittedLanguage?: string | null;
+  optimizationConfig?: Record<string, any> | null;
   options?: QuestionOption[];
   testCases?: TestCase[];
   savedState?: SavedCode | null;

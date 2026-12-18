@@ -52,10 +52,10 @@ export const Rounds: React.FC = () => {
               </div>
               <div>
                 <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-purple-400">
-                  Sprint Phase
+                  Optimization Phase
                 </span>
                 <h3 className="text-2xl font-bold text-white">
-                  Round 1: Rapid Code & Logic Sprint
+                  {rounds[0]?.title || 'Round 1: Multi-Language Code Optimization'}
                 </h3>
               </div>
             </div>
@@ -71,11 +71,11 @@ export const Rounds: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-slate-300">
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
               <span className="text-purple-300 font-bold uppercase tracking-wider block">Question Types</span>
-              <p>Technical MCQs, Output Prediction on scope/mutability, and initial rapid coding puzzles.</p>
+              <p>Optimize an existing inefficient algorithm across Python, C, C++, or Java while preserving exact functional output.</p>
             </div>
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
               <span className="text-purple-300 font-bold uppercase tracking-wider block">Evaluation & Points</span>
-              <p>50 Max Points. Immediate verification for MCQs, isolated runner tests for coding challenges.</p>
+              <p>Correctness &amp; performance scaling across hidden &amp; large-input tests, with optional sequential hint penalties.</p>
             </div>
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
               <span className="text-purple-300 font-bold uppercase tracking-wider block">Qualification Factor</span>

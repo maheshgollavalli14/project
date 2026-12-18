@@ -30,6 +30,7 @@ enum RoundType {
   MCQ_OUTPUT_CODING
   DEBUGGING_JUMBLED
   FINAL_CODING
+  OPTIMIZATION
 }
 
 enum QuestionType {
@@ -38,6 +39,7 @@ enum QuestionType {
   DEBUGGING
   JUMBLED
   CODING
+  OPTIMIZATION
 }
 
 enum Difficulty {
@@ -109,6 +111,8 @@ model User {
   payments     Payment[]
   sessions     UserSession[]
   roundProgress ParticipantRoundProgress[]
+  languageDrafts QuestionLanguageDraft[]
+  hintUsages   QuestionHintUsage[]
 
   @@index([email])
 }
@@ -179,19 +183,30 @@ model Question {
   points           Int              @default(10)
   timeLimitMs      Int              @default(2000)
   memoryLimitMb    Int              @default(128)
-  initialCode      String?          // Starter code or jumbled snippet
-  expectedOutput   String?          // For output prediction / debugging
-  constraints      String?
-  allowedLanguages String           @default("python,java,cpp")
-  isPublished      Boolean          @default(true)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  initialCode            String?          // Starter code or jumbled snippet
+  expectedOutput         String?          // For output prediction / debugging
+  constraints            String?
+  inputFormat            String?          // Round 1 optimization input specification
+  outputFormat           String?          // Round 1 optimization output specification
+  initialTimeComplexity  String?          // e.g. O(n^3)
+  targetTimeComplexity   String?          // e.g. O(n)
+  initialSpaceComplexity String?          // optional e.g. O(n^2)
+  targetSpaceComplexity  String?          // optional e.g. O(1)
+  starterCodes           Json?            // Multi-language starter programs: { python, c, cpp, java }
+  hints                  Json?            // Up to 3 sequential hints: [{ order, text, penalty }]
+  optimizationConfig     Json?            // Scoring weights / baseline thresholds
+  allowedLanguages       String           @default("python,java,cpp")
+  isPublished            Boolean          @default(true)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
 
-  round            ContestRound     @relation(fields: [roundId], references: [id], onDelete: Cascade)
-  options          QuestionOption[]
-  testCases        TestCase[]
-  submissions      Submission[]
-  savedCodes       SavedCode[]
+  round                  ContestRound     @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  options                QuestionOption[]
+  testCases              TestCase[]
+  submissions            Submission[]
+  savedCodes             SavedCode[]
+  languageDrafts         QuestionLanguageDraft[]
+  hintUsages             QuestionHintUsage[]
 
   @@index([roundId])
   @@index([roundId, isPublished, orderNumber])
@@ -217,6 +232,8 @@ model TestCase {
   expectedOutput String
   isPublic       Boolean  @default(false) // true = Sample Test, false = Hidden Official Test
   weight         Int      @default(1)
+  inputSize      Int?     // Optional problem size N for multi-input performance scaling
+  isPerformance  Boolean  @default(false) // Large/performance stress test case
   createdAt      DateTime @default(now())
 
   question       Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
@@ -235,10 +252,12 @@ model Submission {
   score        Int              @default(0)
   runtimeMs    Int?
   memoryKb     Int?
-  passedTests  Int              @default(0)
-  totalTests   Int              @default(0)
-  errorOutput  String?
-  createdAt    DateTime         @default(now())
+  passedTests        Int              @default(0)
+  totalTests         Int              @default(0)
+  hintPenalty        Int              @default(0)
+  errorOutput        String?
+  evaluationMetadata Json?            // Server-only optimization breakdown & scaling trace
+  createdAt          DateTime         @default(now())
 
   question     Question         @relation(fields: [questionId], references: [id], onDelete: Cascade)
   user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -384,6 +403,36 @@ model ParticipantRoundProgress {
   @@unique([userId, roundId])
   @@index([userId, status])
   @@index([roundId])
+}
+
+model QuestionLanguageDraft {
+  id         String   @id @default(uuid())
+  userId     String
+  questionId String
+  language   String   // python | c | cpp | java
+  code       String
+  updatedAt  DateTime @updatedAt
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questionId, language])
+  @@index([userId, questionId])
+}
+
+model QuestionHintUsage {
+  id             String   @id @default(uuid())
+  userId         String
+  questionId     String
+  hintOrder      Int      // 1, 2, or 3
+  penaltyApplied Int      @default(0)
+  unlockedAt     DateTime @default(now())
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question       Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questionId, hintOrder])
+  @@index([userId, questionId])
 }
 
 
