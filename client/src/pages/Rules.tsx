@@ -1,8 +1,6 @@
 import React from 'react';
 import { GlassCard } from '../components/ui/GlassCard.js';
-import { GradientButton } from '../components/ui/GradientButton.js';
 import { Shield, Clock, Award, User, Maximize2 } from 'lucide-react';
-import { Link } from 'react-router-dom';
 
 export const Rules: React.FC = () => {
   return (
@@ -40,7 +38,7 @@ export const Rules: React.FC = () => {
           <ul className="space-y-2 text-xs sm:text-sm text-slate-300 list-disc list-inside leading-relaxed">
             <li>The contest arena operates in secured browser fullscreen mode.</li>
             <li>Exiting fullscreen, switching tabs, or losing window focus is detected in real time and recorded in the server-side integrity log.</li>
-            <li>Clipboard operations (copy, paste, cut) inside the code editor are restricted to ensure authentic problem solving.</li>
+            <li>Clipboard operations outside authorized Round 2 and Round 3 code editors are restricted to ensure fair problem solving.</li>
           </ul>
         </GlassCard>
 
@@ -86,12 +84,6 @@ export const Rules: React.FC = () => {
             <li><strong>Penalty Seconds:</strong> Total elapsed seconds from round start to problem acceptance. Lower penalty seconds win the tie.</li>
           </ol>
         </GlassCard>
-      </div>
-
-      <div className="mt-12 text-center">
-        <Link to="/register">
-          <GradientButton size="lg">Accept Rules & Register</GradientButton>
-        </Link>
       </div>
     </div>
   );

@@ -68,14 +68,14 @@ export const About: React.FC = () => {
       <div className="rounded-3xl bg-gradient-to-r from-purple-950/50 via-[#0e1026] to-indigo-950/50 border border-purple-500/30 p-8 text-center space-y-4">
         <h3 className="text-2xl font-bold text-white">Prove Your Coding Expertise</h3>
         <p className="text-xs text-slate-300 max-w-xl mx-auto">
-          Explore the official rulebook or proceed to the registration wizard to enroll before registration closes.
+          Explore the official rulebook, review round structures, or sign in to enter the arena.
         </p>
         <div className="flex items-center justify-center gap-4 pt-2">
           <Link to="/rounds">
             <GradientButton variant="secondary" size="sm">Explore Rounds</GradientButton>
           </Link>
-          <Link to="/register">
-            <GradientButton size="sm">Register Now</GradientButton>
+          <Link to="/login">
+            <GradientButton size="sm">Participant Sign In</GradientButton>
           </Link>
         </div>
       </div>

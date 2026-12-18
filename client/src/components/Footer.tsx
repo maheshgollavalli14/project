@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Terminal, Shield, Award, Sparkles, Github, Twitter, Mail } from 'lucide-react';
+import { Terminal, Shield, Award, Sparkles, Github, Twitter } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   return (
@@ -66,9 +66,6 @@ export const Footer: React.FC = () => {
               </a>
               <a href="#" className="p-2 bg-purple-950/30 hover:bg-purple-900/40 rounded-lg hover:text-white transition-all">
                 <Twitter className="w-4 h-4" />
-              </a>
-              <a href="mailto:support@codebreak.dev" className="p-2 bg-purple-950/30 hover:bg-purple-900/40 rounded-lg hover:text-white transition-all">
-                <Mail className="w-4 h-4" />
               </a>
             </div>
           </div>

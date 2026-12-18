@@ -5,16 +5,56 @@ import { logger } from '../utils/logger.js';
 import { ParticipantRoundProgress } from '@prisma/client';
 import { reconcileQuestionOrder } from '../utils/questionOrder.js';
 
+export type FinalizationReason =
+  | 'AUTOMATIC_FULLSCREEN_VIOLATION'
+  | 'AUTOMATIC_TAB_SWITCH_VIOLATION'
+  | 'AUTOMATIC_DEVICE_TRANSFER'
+  | 'MANUAL_FINAL_SUBMISSION';
+
+const FINALIZATION_ACTION_MAP: Record<FinalizationReason, string> = {
+  AUTOMATIC_FULLSCREEN_VIOLATION: 'AUTO_SUBMIT_FULLSCREEN_VIOLATION',
+  AUTOMATIC_TAB_SWITCH_VIOLATION: 'AUTO_SUBMIT_TAB_SWITCH_VIOLATION',
+  AUTOMATIC_DEVICE_TRANSFER: 'AUTO_SUBMIT_DEVICE_TRANSFER',
+  MANUAL_FINAL_SUBMISSION: 'FINAL_ROUND_SUBMISSION',
+};
+
 export class ContestService {
+  private static finalizationLocks = new Map<string, Promise<any>>();
+
   /**
    * Finalize and permanently lock a round for a participant.
-   * Evaluates any unsubmitted answers/code in SavedCode (drafts) so participant work is preserved.
+   * Deduplicates concurrent finalizations for the same (userId, roundId) and
+   * evaluates any unsubmitted answers/code in SavedCode (drafts) so participant work is preserved.
    */
   static async finalizeParticipantRound(
     userId: string,
     roundId: string,
     contestId?: string | null,
-    reason: 'AUTOMATIC_FULLSCREEN_VIOLATION' | 'MANUAL_FINAL_SUBMISSION' = 'MANUAL_FINAL_SUBMISSION',
+    reason: FinalizationReason = 'MANUAL_FINAL_SUBMISSION',
+    actorEmail?: string
+  ) {
+    const lockKey = `${userId}:${roundId}`;
+    const inFlight = this.finalizationLocks.get(lockKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const promise = this.executeFinalizeParticipantRound(userId, roundId, contestId, reason, actorEmail)
+      .finally(() => {
+        if (this.finalizationLocks.get(lockKey) === promise) {
+          this.finalizationLocks.delete(lockKey);
+        }
+      });
+
+    this.finalizationLocks.set(lockKey, promise);
+    return promise;
+  }
+
+  private static async executeFinalizeParticipantRound(
+    userId: string,
+    roundId: string,
+    contestId?: string | null,
+    reason: FinalizationReason = 'MANUAL_FINAL_SUBMISSION',
     actorEmail?: string
   ) {
     // 1. Fetch round & contest
@@ -219,10 +259,7 @@ export class ContestService {
       data: {
         actorId: userId,
         actorEmail: actorEmail || 'system@codebreak.dev',
-        action:
-          reason === 'AUTOMATIC_FULLSCREEN_VIOLATION'
-            ? 'AUTO_SUBMIT_FULLSCREEN_VIOLATION'
-            : 'FINAL_ROUND_SUBMISSION',
+        action: FINALIZATION_ACTION_MAP[reason] || 'FINAL_ROUND_SUBMISSION',
         entity: 'ContestRound',
         entityId: roundId,
         metadata: JSON.stringify({ userId, roundId, reason, finalizedAt: now }),

@@ -148,8 +148,26 @@ export function getSocket(contestId?: string): Socket | null {
       console.warn('Socket disconnected:', reason);
     });
 
+    socket.on('session:revoked', (payload?: { reason?: string }) => {
+      console.warn('Session revoked by server:', payload?.reason);
+      if (socket) {
+        socket.io.opts.reconnection = false;
+      }
+      disconnectSocket();
+      useAuthStore.getState().setUser(null);
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+    });
+
     socket.on('connect_error', (error) => {
       console.warn('Socket connection error:', error.message);
+      if (error.message === 'SESSION_INVALID' || error.message === 'INVALID_TOKEN') {
+        if (socket) {
+          socket.io.opts.reconnection = false;
+        }
+        disconnectSocket();
+      }
     });
   } else if (socket.connected) {
     const cid = contestId || targetContestId || useContestStore.getState().contest?.id || null;

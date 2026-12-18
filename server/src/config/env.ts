@@ -30,6 +30,12 @@ const envSchema = z.object({
   ADMIN_EMAIL: z.string().default('admin@codebreak.dev'),
   ADMIN_PASSWORD: z.string().default('Admin@CodeBreak2026'),
   ADMIN_NAME: z.string().default('Contest Director'),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().optional(),
+  SMTP_SECURE: z.string().optional().transform((v) => v === 'true'),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

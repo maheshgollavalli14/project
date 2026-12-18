@@ -15,7 +15,6 @@ export const Navbar: React.FC = () => {
     { name: 'Rounds', path: '/rounds' },
     { name: 'Rules', path: '/rules' },
     { name: 'Leaderboard', path: '/leaderboard' },
-    { name: 'Contact', path: '/contact' },
   ];
 
   const isActive = (path: string) => location.pathname === path;
@@ -100,12 +99,9 @@ export const Navbar: React.FC = () => {
             ) : (
               <div className="flex items-center gap-3">
                 <Link to="/login">
-                  <GradientButton size="sm" variant="ghost">
+                  <GradientButton size="sm">
                     Sign In
                   </GradientButton>
-                </Link>
-                <Link to="/register">
-                  <GradientButton size="sm">Register Now</GradientButton>
                 </Link>
               </div>
             )}
@@ -162,12 +158,9 @@ export const Navbar: React.FC = () => {
             ) : (
               <>
                 <Link to="/login" onClick={() => setMobileMenuOpen(false)}>
-                  <GradientButton variant="secondary" className="w-full">
+                  <GradientButton className="w-full">
                     Sign In
                   </GradientButton>
-                </Link>
-                <Link to="/register" onClick={() => setMobileMenuOpen(false)}>
-                  <GradientButton className="w-full">Register Now</GradientButton>
                 </Link>
               </>
             )}

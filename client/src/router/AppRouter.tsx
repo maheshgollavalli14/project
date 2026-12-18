@@ -11,9 +11,10 @@ import { About } from '../pages/About.js';
 import { Rounds } from '../pages/Rounds.js';
 import { Rules } from '../pages/Rules.js';
 import { Leaderboard } from '../pages/Leaderboard.js';
-import { Contact } from '../pages/Contact.js';
 import { Login } from '../pages/Login.js';
 import { Register } from '../pages/Register.js';
+import { ForgotPassword } from '../pages/ForgotPassword.js';
+import { ResetPassword } from '../pages/ResetPassword.js';
 
 // Protected Participant Pages
 import { Dashboard } from '../pages/Dashboard.js';
@@ -42,8 +43,9 @@ export const AppRouter: React.FC = () => {
           <Route path="/rounds" element={<Rounds />} />
           <Route path="/rules" element={<Rules />} />
           <Route path="/leaderboard" element={<Leaderboard />} />
-          <Route path="/contact" element={<Contact />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/register" element={<Register />} />
 
           {/* Protected Participant Pages inside Nav Shell */}

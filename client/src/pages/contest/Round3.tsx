@@ -343,6 +343,7 @@ export const Round3: React.FC = () => {
           contestId={round.contestId}
           roundId={round.id}
           questionId={currentQ?.id}
+          allowEditorPaste={true}
           initialExitCount={(round as any).fullscreenExitCount || 0}
           onBeforeFullscreenExit={async () => {
             if (currentQ) {
@@ -488,6 +489,7 @@ export const Round3: React.FC = () => {
               isRunning={isRunning}
               isSubmitting={isSubmitting}
               onChange={(val) => setCode(val)}
+              allowPaste={true}
             />
           </div>
 

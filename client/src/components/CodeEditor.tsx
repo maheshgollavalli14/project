@@ -14,6 +14,7 @@ interface CodeEditorProps {
   isRunning?: boolean;
   isSubmitting?: boolean;
   readOnly?: boolean;
+  allowPaste?: boolean;
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
@@ -27,6 +28,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   isRunning = false,
   isSubmitting = false,
   readOnly = false,
+  allowPaste = false,
 }) => {
   const [selectedLanguage, setSelectedLanguage] = useState(language);
   const [code, setCode] = useState(initialCode);
@@ -218,7 +220,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       </div>
 
       {/* Monaco Code Editor Canvas */}
-      <div className="flex-1 min-h-[350px] relative">
+      <div
+        className="flex-1 min-h-[350px] relative"
+        data-allow-code-paste={allowPaste && !readOnly ? 'true' : undefined}
+      >
         <Editor
           height="100%"
           language={monacoLanguageMap[selectedLanguage] || 'python'}
@@ -237,7 +242,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             readOnly: readOnly,
             automaticLayout: true,
             padding: { top: 12, bottom: 12 },
-            contextmenu: false, // Disables right-click context menu inside Monaco
+            contextmenu: Boolean(allowPaste && !readOnly), // Allow right-click Paste in authorized Round 2/3 editors
           }}
         />
       </div>

@@ -11,10 +11,18 @@ interface AntiCheatGuardProps {
   roundId?: string;
   questionId?: string;
   enableFullscreen?: boolean;
+  allowEditorPaste?: boolean;
   initialExitCount?: number;
   onBeforeFullscreenExit?: () => Promise<void>;
   onAutoSubmit?: () => void;
 }
+
+type TimedViolationKind = 'FULLSCREEN_EXIT' | 'TAB_SWITCH';
+
+const TIMED_WARNING_SECONDS: Record<TimedViolationKind, number> = {
+  FULLSCREEN_EXIT: 10,
+  TAB_SWITCH: 5,
+};
 
 interface ToastNotification {
   id: string;
@@ -27,6 +35,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
   roundId,
   questionId,
   enableFullscreen = true,
+  allowEditorPaste = false,
   initialExitCount = 0,
   onBeforeFullscreenExit,
   onAutoSubmit,
@@ -39,15 +48,18 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
   const [fullscreenBlocked, setFullscreenBlocked] = useState(false);
   const [hasEnteredFullscreen, setHasEnteredFullscreen] = useState(false);
 
-  // Authoritative server-synced fullscreen exit count
+  // Authoritative server-synced violation counts
   const [fullscreenCount, setFullscreenCount] = useState<number>(initialExitCount);
+  const [tabSwitchCount, setTabSwitchCount] = useState<number>(0);
   const [isAutoSubmitted, setIsAutoSubmitted] = useState<boolean>(initialExitCount >= 3);
 
-  // 10-second Return Countdown State
+  // Return Countdown State (10s for FULLSCREEN_EXIT, 5s for TAB_SWITCH)
+  const [activeTimedKind, setActiveTimedKind] = useState<TimedViolationKind>('FULLSCREEN_EXIT');
   const [countdownSeconds, setCountdownSeconds] = useState<number>(10);
   const [countdownDeadline, setCountdownDeadline] = useState<number | null>(null);
   const [isTimeout, setIsTimeout] = useState<boolean>(false);
   const countdownIntervalRef = useRef<any>(null);
+  const activeTimedKindRef = useRef<TimedViolationKind | null>(null);
 
   // Modals for major events (FULLSCREEN_EXIT, DEVTOOLS)
   const [warningModalOpen, setWarningModalOpen] = useState(false);
@@ -67,21 +79,39 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
     }
+    activeTimedKindRef.current = null;
     setCountdownDeadline(null);
     setCountdownSeconds(10);
   }, []);
 
   const startReturnCountdown = useCallback(
-    (deadlineMs?: number) => {
+    (deadlineMs?: number, kind: TimedViolationKind = 'FULLSCREEN_EXIT') => {
       if (countdownIntervalRef.current) {
         clearInterval(countdownIntervalRef.current);
         countdownIntervalRef.current = null;
       }
 
-      const targetDeadline = deadlineMs || Date.now() + 10000;
+      const defaultSec = TIMED_WARNING_SECONDS[kind];
+      const targetDeadline = deadlineMs || Date.now() + defaultSec * 1000;
+      const initialRemaining = Math.max(0, Math.ceil((targetDeadline - Date.now()) / 1000));
+      const timeoutEndpoint =
+        kind === 'TAB_SWITCH' ? '/api/violations/tab-timeout' : '/api/violations/fullscreen-timeout';
+
+      activeTimedKindRef.current = kind;
+      setActiveTimedKind(kind);
       setCountdownDeadline(targetDeadline);
-      setCountdownSeconds(10);
+      setCountdownSeconds(initialRemaining || defaultSec);
       setIsTimeout(false);
+
+      if (initialRemaining <= 0) {
+        activeTimedKindRef.current = null;
+        setCountdownSeconds(0);
+        setIsTimeout(true);
+        setIsAutoSubmitted(true);
+        api.post(timeoutEndpoint, { roundId, contestId }).catch(() => {});
+        if (onAutoSubmit) onAutoSubmit();
+        return;
+      }
 
       countdownIntervalRef.current = setInterval(() => {
         if (isNavigatingAwayRef.current || !isMountedRef.current) {
@@ -102,9 +132,10 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
             clearInterval(countdownIntervalRef.current);
             countdownIntervalRef.current = null;
           }
+          activeTimedKindRef.current = null;
           setIsTimeout(true);
           setIsAutoSubmitted(true);
-          api.post('/api/violations/fullscreen-timeout', { roundId, contestId }).catch(() => {});
+          api.post(timeoutEndpoint, { roundId, contestId }).catch(() => {});
           if (onAutoSubmit) {
             onAutoSubmit();
           }
@@ -137,6 +168,50 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     }
   }, [roundId, contestId, clearReturnCountdown, onAutoSubmit]);
 
+  // Admins are exempt from anti-cheat restrictions
+  const isAdmin = user?.role === 'ADMIN';
+
+  const showToast = useCallback((msg: string, type: string, duration = 3500) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev.slice(-3), { id, type, message: msg }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, duration);
+  }, []);
+
+  const handleTabReturn = useCallback(async () => {
+    try {
+      const res = await api.post('/api/violations/tab-return', { roundId, contestId });
+      const data = res?.data?.data || res?.data;
+      if (typeof data?.tabSwitchCount === 'number') {
+        setTabSwitchCount(data.tabSwitchCount);
+      }
+      if (data?.resumed) {
+        clearReturnCountdown();
+        setWarningModalOpen(false);
+        showToast('Returned to contest tab in time. Tab-switch warning recorded.', 'TAB_SWITCH', 3500);
+      } else if (data?.isAutoSubmitted) {
+        clearReturnCountdown();
+        setWarningType('TAB_SWITCH');
+        setActiveTimedKind('TAB_SWITCH');
+        setIsAutoSubmitted(true);
+        setIsTimeout(true);
+        setWarningModalOpen(true);
+        if (onAutoSubmit) onAutoSubmit();
+      }
+    } catch (err: any) {
+      if (err?.code === 'ROUND_LOCKED' || err?.isLocked || err?.isAutoSubmitted) {
+        clearReturnCountdown();
+        setWarningType('TAB_SWITCH');
+        setActiveTimedKind('TAB_SWITCH');
+        setIsAutoSubmitted(true);
+        setIsTimeout(true);
+        setWarningModalOpen(true);
+        if (onAutoSubmit) onAutoSubmit();
+      }
+    }
+  }, [roundId, contestId, clearReturnCountdown, onAutoSubmit, showToast]);
+
   useEffect(() => {
     return () => {
       if (countdownIntervalRef.current) {
@@ -155,24 +230,13 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     }
   }, [initialExitCount]);
 
-  // Admins are exempt from anti-cheat restrictions
-  const isAdmin = user?.role === 'ADMIN';
-
-  const showToast = useCallback((msg: string, type: string, duration = 3500) => {
-    const id = `${Date.now()}-${Math.random()}`;
-    setToasts((prev) => [...prev.slice(-3), { id, type, message: msg }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, duration);
-  }, []);
-
   const reportViolation = useCallback(
     async (type: string, metadata: any = {}) => {
       if (isAdmin) return null;
 
       const now = Date.now();
-      // Throttle duplicate violations of same type within 2.5 seconds
-      if (lastViolationTime.current[type] && now - lastViolationTime.current[type] < 2500) {
+      const throttleMs = type === 'TAB_SWITCH' ? 1200 : 2500;
+      if (lastViolationTime.current[type] && now - lastViolationTime.current[type] < throttleMs) {
         return null;
       }
       lastViolationTime.current[type] = now;
@@ -415,12 +479,44 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       }
     };
 
-    // 2. Tab switch / Visibility API listener -> Non-blocking Toast
-    const handleVisibilityChange = () => {
+    // 2. Tab switch / Visibility API listener -> Authoritative 5-second return countdown
+    const handleVisibilityChange = async () => {
       if (isNavigatingAwayRef.current || !isMountedRef.current) return;
+
       if (document.hidden) {
-        reportViolation('TAB_SWITCH', { message: 'Contest tab hidden' });
-        showToast('Warning: Leaving contest tab has been recorded.', 'TAB_SWITCH', 4000);
+        if (isAutoSubmitted || tabSwitchCount >= 3 || isTimeout) {
+          setWarningType('TAB_SWITCH');
+          setActiveTimedKind('TAB_SWITCH');
+          setWarningModalOpen(true);
+          return;
+        }
+
+        const result = await reportViolation('TAB_SWITCH', { message: 'Contest tab hidden' });
+        if (isNavigatingAwayRef.current || !isMountedRef.current) return;
+
+        const resData = result?.data?.data || result?.data;
+        const countFromServer = resData?.tabSwitchCount ?? (tabSwitchCount + 1);
+        setTabSwitchCount(countFromServer);
+        setWarningType('TAB_SWITCH');
+        setActiveTimedKind('TAB_SWITCH');
+        setWarningModalOpen(true);
+
+        if (resData?.isAutoSubmitted || countFromServer >= 3) {
+          clearReturnCountdown();
+          setIsAutoSubmitted(true);
+          if (onAutoSubmit) {
+            onAutoSubmit();
+          }
+        } else {
+          const serverDeadline = resData?.deadline;
+          const deadlineMs = serverDeadline ? new Date(serverDeadline).getTime() : undefined;
+          startReturnCountdown(deadlineMs, 'TAB_SWITCH');
+        }
+      } else {
+        // Tab became visible again — resolve active TAB_SWITCH countdown with server
+        if (activeTimedKindRef.current === 'TAB_SWITCH' && !isAutoSubmitted && tabSwitchCount < 3 && !isTimeout) {
+          handleTabReturn();
+        }
       }
     };
 
@@ -432,11 +528,28 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       showToast('Warning: Focus loss recorded. Keep focus on the active contest workspace.', 'WINDOW_BLUR', 4000);
     };
 
-    // 4. Clipboard restrictions: Paste
+    const isAllowedPasteEditor = (target: EventTarget | null): boolean => {
+      if (!allowEditorPaste) return false;
+      if (target instanceof HTMLElement && target.closest('[data-allow-code-paste="true"]')) {
+        return true;
+      }
+      if (
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.closest('[data-allow-code-paste="true"]')
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    // 4. Clipboard restrictions: Paste (permitted inside authorized Round 2 / Round 3 code editors)
     const handlePaste = (e: ClipboardEvent) => {
+      if (isAllowedPasteEditor(e.target)) {
+        return;
+      }
       e.preventDefault();
       reportViolation('PASTE', { message: 'Paste attempted' });
-      showToast('Copy/Paste is disabled during the contest.', 'PASTE', 3000);
+      showToast('Copy/Paste is disabled outside authorized code editors.', 'PASTE', 3000);
     };
 
     // 5. Clipboard restrictions: Copy
@@ -453,8 +566,11 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       showToast('Cut operation is disabled during the contest.', 'CUT', 3000);
     };
 
-    // 7. Right-Click Context Menu restriction
+    // 7. Right-Click Context Menu restriction (permitted inside authorized Round 2 / Round 3 code editors)
     const handleContextMenu = (e: MouseEvent) => {
+      if (isAllowedPasteEditor(e.target)) {
+        return;
+      }
       e.preventDefault();
       reportViolation('CONTEXT_MENU', { message: 'Context menu opened' });
       showToast('Right-click context menu is restricted.', 'CONTEXT_MENU', 2500);
@@ -524,8 +640,10 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
   }, [
     isAdmin,
     enableFullscreen,
+    allowEditorPaste,
     hasEnteredFullscreen,
     fullscreenCount,
+    tabSwitchCount,
     isAutoSubmitted,
     isTimeout,
     onBeforeFullscreenExit,
@@ -534,6 +652,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     showToast,
     triggerModalWarning,
     handleFullscreenReturn,
+    handleTabReturn,
     startReturnCountdown,
     clearReturnCountdown,
   ]);
@@ -542,11 +661,15 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     return null;
   }
 
-  // Determine fullscreen modal state and copy
+  // Determine modal state and copy for timed violations (FULLSCREEN_EXIT = 10s, TAB_SWITCH = 5s)
   const isFullscreenViolation = warningType === 'FULLSCREEN_EXIT';
-  const isFinalViolation = isFullscreenViolation && (isAutoSubmitted || fullscreenCount >= 3 || isTimeout);
-  const isWarning2 = isFullscreenViolation && fullscreenCount === 2 && !isFinalViolation;
-  const isWarning1 = isFullscreenViolation && fullscreenCount <= 1 && !isFinalViolation;
+  const isTabViolation = warningType === 'TAB_SWITCH';
+  const isTimedViolation = isFullscreenViolation || isTabViolation;
+  const activeStrikeCount = isTabViolation ? tabSwitchCount : fullscreenCount;
+  const maxCountdownSec = isTabViolation ? TIMED_WARNING_SECONDS.TAB_SWITCH : TIMED_WARNING_SECONDS.FULLSCREEN_EXIT;
+  const isFinalViolation = isTimedViolation && (isAutoSubmitted || activeStrikeCount >= 3 || isTimeout);
+  const isWarning2 = isTimedViolation && activeStrikeCount === 2 && !isFinalViolation;
+  const isWarning1 = isTimedViolation && activeStrikeCount <= 1 && !isFinalViolation;
 
   return (
     <>
@@ -639,12 +762,20 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
               <h3 className="text-xl font-black text-white">
                 {isFinalViolation
                   ? isTimeout
-                    ? 'Fullscreen Return Deadline Expired'
+                    ? isTabViolation
+                      ? 'Tab Switch Return Deadline Expired'
+                      : 'Fullscreen Return Deadline Expired'
+                    : isTabViolation
+                    ? 'Maximum Tab-Switch Violations Reached'
                     : 'Maximum Fullscreen Violations Reached'
                   : isWarning2
-                  ? 'Fullscreen Warning 2'
+                  ? isTabViolation
+                    ? 'Tab Switch Warning 2'
+                    : 'Fullscreen Warning 2'
                   : isWarning1
-                  ? 'Fullscreen Warning 1'
+                  ? isTabViolation
+                    ? 'Tab Switch Warning 1'
+                    : 'Fullscreen Warning 1'
                   : 'Contest Integrity Notice'}
               </h3>
             </div>
@@ -658,30 +789,38 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
                   </p>
                   <p className="text-[11px] text-slate-400 text-center">
                     {isTimeout
-                      ? 'You did not return to fullscreen within the allowed 10 seconds. This round is now permanently locked and cannot be reopened.'
+                      ? isTabViolation
+                        ? 'You did not return to the contest tab within the allowed 5 seconds. This round is now permanently locked and cannot be reopened.'
+                        : 'You did not return to fullscreen within the allowed 10 seconds. This round is now permanently locked and cannot be reopened.'
+                      : isTabViolation
+                      ? 'You have exceeded the maximum of 2 allowed tab-switch warnings (Violation #3). This round is now permanently locked and cannot be reopened.'
                       : 'You have exceeded the maximum of 2 allowed fullscreen warnings (Violation #3). This round is now permanently locked and cannot be reopened.'}
                   </p>
                 </>
               ) : isWarning2 ? (
                 <p className="text-center font-medium">
-                  Warning: You exited fullscreen mode again. One more fullscreen exit will automatically submit your round. Return to fullscreen within 10 seconds to continue.
+                  {isTabViolation
+                    ? 'Warning: You switched away from the contest tab again. One more tab switch will automatically submit your round. Return to the contest tab within 5 seconds to continue.'
+                    : 'Warning: You exited fullscreen mode again. One more fullscreen exit will automatically submit your round. Return to fullscreen within 10 seconds to continue.'}
                 </p>
               ) : isWarning1 ? (
                 <p className="text-center font-medium">
-                  Warning: You exited fullscreen mode. Please return to fullscreen within 10 seconds to continue the contest.
+                  {isTabViolation
+                    ? 'Warning: You switched away from the contest tab. Please return to the contest tab within 5 seconds to continue the contest.'
+                    : 'Warning: You exited fullscreen mode. Please return to fullscreen within 10 seconds to continue the contest.'}
                 </p>
               ) : (
                 <p className="text-center font-medium">{warningMessage}</p>
               )}
             </div>
 
-            {/* 10-Second Return Countdown Widget for Warnings 1 & 2 */}
-            {!isFinalViolation && isFullscreenViolation && (
+            {/* Return Countdown Widget for Warnings 1 & 2 (10s Fullscreen, 5s Tab Switch) */}
+            {!isFinalViolation && isTimedViolation && (
               <div className="bg-[#0b0d1e] p-4 rounded-2xl border border-rose-500/30 text-center space-y-2">
                 <div className="flex items-center justify-center gap-2 text-rose-400">
                   <Clock className="w-4 h-4 animate-spin" style={{ animationDuration: '4s' }} />
                   <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">
-                    Return to Fullscreen Countdown
+                    {isTabViolation ? 'Return to Tab Countdown' : 'Return to Fullscreen Countdown'}
                   </span>
                 </div>
 
@@ -695,7 +834,9 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
                 <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-rose-500/20">
                   <div
                     className="bg-gradient-to-r from-rose-500 to-amber-500 h-full transition-all duration-200 ease-linear rounded-full"
-                    style={{ width: `${Math.max(0, Math.min(100, (countdownSeconds / 10) * 100))}%` }}
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (countdownSeconds / maxCountdownSec) * 100))}%`,
+                    }}
                   />
                 </div>
               </div>
@@ -703,9 +844,9 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
 
             {/* Violation Status Bar */}
             <div className="bg-rose-950/40 border border-rose-500/20 rounded-xl p-3 text-xs text-rose-300 flex items-center justify-between">
-              <span>Fullscreen Exits Logged:</span>
+              <span>{isTabViolation ? 'Tab Switches Logged:' : 'Fullscreen Exits Logged:'}</span>
               <span className="font-mono font-bold text-sm text-rose-400">
-                {Math.min(3, fullscreenCount)} / 3
+                {Math.min(3, activeStrikeCount)} / 3
               </span>
             </div>
 
@@ -719,6 +860,14 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
                   leftIcon={<ArrowLeft className="w-4 h-4" />}
                 >
                   Return to Dashboard
+                </GradientButton>
+              ) : isTabViolation ? (
+                <GradientButton
+                  variant={isWarning2 ? 'danger' : 'primary'}
+                  className="w-full justify-center"
+                  onClick={handleTabReturn}
+                >
+                  I Am Back in the Contest Tab
                 </GradientButton>
               ) : (
                 <GradientButton

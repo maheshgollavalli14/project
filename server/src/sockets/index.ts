@@ -9,6 +9,39 @@ interface AuthenticatedSocket extends Socket {
   user?: TokenPayload;
 }
 
+let activeIoServer: Server | null = null;
+
+/**
+ * Forcefully disconnect active Socket.IO connections for a user whose session was revoked
+ * (e.g., on password reset or Logout from Other Device transfer).
+ */
+export async function disconnectUserSockets(
+  userId: string,
+  options?: { exceptSessionId?: string; reason?: string }
+): Promise<number> {
+  if (!activeIoServer || !userId) return 0;
+
+  let disconnectedCount = 0;
+  try {
+    const sockets = await activeIoServer.in(`user:${userId}`).fetchSockets();
+    for (const remoteSocket of sockets) {
+      const socketSessionId = (remoteSocket as any).user?.sessionId || remoteSocket.data?.sessionId;
+      if (options?.exceptSessionId && socketSessionId === options.exceptSessionId) {
+        continue;
+      }
+      remoteSocket.emit('session:revoked', {
+        reason: options?.reason || 'SESSION_REVOKED',
+        message: 'Your session was signed out from another device or credential update.',
+      });
+      remoteSocket.disconnect(true);
+      disconnectedCount++;
+    }
+  } catch (err) {
+    logger.warn('Failed to disconnect user sockets cleanly', 'SocketIO', { userId, error: String(err) });
+  }
+  return disconnectedCount;
+}
+
 async function getActiveContestIds(): Promise<string[]> {
   const cacheKey = 'active_contest_ids';
   const ttl = getContestCacheTtlMs();
@@ -27,6 +60,8 @@ async function getActiveContestIds(): Promise<string[]> {
 }
 
 export function registerSocketHandlers(io: Server) {
+  activeIoServer = io;
+  // Authentication middleware for socket connections
   // Authentication middleware for socket connections
   io.use(async (socket: AuthenticatedSocket, next) => {
     const token =
@@ -94,6 +129,7 @@ export function registerSocketHandlers(io: Server) {
     }
 
     socket.user = payload;
+    socket.data.sessionId = payload.sessionId;
     next();
   });
 
