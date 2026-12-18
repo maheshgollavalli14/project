@@ -7,13 +7,12 @@ import { Server as SocketIOServer } from 'socket.io';
 import { io as SocketIOClient } from 'socket.io-client';
 import { app } from '../src/app.js';
 import { prisma } from '../src/config/db.js';
-import { hashPassword, verifyPassword } from '../src/utils/passwordHash.js';
-import { setMailTransportOverride, MailPayload } from '../src/utils/mailer.js';
+import { hashPassword } from '../src/utils/passwordHash.js';
 import { registerSocketHandlers } from '../src/sockets/index.js';
 import { FullscreenTimerService } from '../src/services/fullscreenTimer.service.js';
 import { Role, QuestionType, RoundStatus, ContestStatus, ParticipantRoundStatus, RoundType } from '@prisma/client';
 
-describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s Tab Countdown, Scoped Paste', () => {
+describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, Scoped R2/3 Paste', () => {
   const emailA = 'enh_test_user_a@codebreak.dev';
   const emailB = 'enh_test_user_b@codebreak.dev';
   const emailTab = 'enh_test_tab@codebreak.dev';
@@ -28,17 +27,15 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s 
   let r1QuestionId: string;
   let r1CorrectOptionId: string;
   let r2QuestionId: string;
+  let r2Question2Id: string;
 
   let socketHttpServer: http.Server;
   let ioServer: SocketIOServer;
   let socketPort: number;
 
-  const sentEmails: MailPayload[] = [];
-
   beforeAll(async () => {
     const testEmails = [emailA, emailB, emailTab];
 
-    await prisma.passwordResetToken.deleteMany({ where: { user: { email: { in: testEmails } } } });
     await prisma.violation.deleteMany({ where: { user: { email: { in: testEmails } } } });
     await prisma.savedCode.deleteMany({ where: { user: { email: { in: testEmails } } } });
     await prisma.submission.deleteMany({ where: { user: { email: { in: testEmails } } } });
@@ -158,20 +155,31 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s 
         startTime: new Date(Date.now() - 5 * 60 * 1000),
         endTime: new Date(Date.now() + 55 * 60 * 1000),
         questions: {
-          create: {
-            type: QuestionType.DEBUGGING,
-            title: 'Sum Two Numbers',
-            description: 'Fix sum function.',
-            points: 20,
-            orderNumber: 1,
-            initialCode: 'print(0)',
-          },
+          create: [
+            {
+              type: QuestionType.DEBUGGING,
+              title: 'Sum Two Numbers',
+              description: 'Fix sum function.',
+              points: 20,
+              orderNumber: 1,
+              initialCode: 'print(0)',
+            },
+            {
+              type: QuestionType.DEBUGGING,
+              title: 'Reverse Array',
+              description: 'Fix reverse function.',
+              points: 20,
+              orderNumber: 2,
+              initialCode: 'print([])',
+            },
+          ],
         },
       },
-      include: { questions: true },
+      include: { questions: { orderBy: { orderNumber: 'asc' } } },
     });
     round2Id = r2.id;
     r2QuestionId = r2.questions[0].id;
+    r2Question2Id = r2.questions[1].id;
 
     // Spin up isolated Socket.IO test server bound to registerSocketHandlers
     socketHttpServer = http.createServer();
@@ -187,7 +195,6 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s 
   });
 
   afterEach(() => {
-    setMailTransportOverride(null);
     FullscreenTimerService.clearAllUserCountdowns(userAId);
     FullscreenTimerService.clearAllUserCountdowns(userBId);
     FullscreenTimerService.clearAllUserCountdowns(userTabId);
@@ -202,7 +209,6 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s 
     }
 
     const testEmails = [emailA, emailB, emailTab];
-    await prisma.passwordResetToken.deleteMany({ where: { user: { email: { in: testEmails } } } });
     await prisma.violation.deleteMany({ where: { user: { email: { in: testEmails } } } });
     await prisma.savedCode.deleteMany({ where: { user: { email: { in: testEmails } } } });
     await prisma.submission.deleteMany({ where: { user: { email: { in: testEmails } } } });
@@ -364,94 +370,20 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s 
     });
   });
 
-  describe('FEATURE 3 — Forgot Password & Token Reset Security', () => {
-    it('fails explicitly with 503 EMAIL_SERVICE_UNAVAILABLE when no mail infrastructure is configured', async () => {
-      setMailTransportOverride(null);
-      const res = await request(app)
+  describe('EXCLUDED FEATURE CHECK — Forgot Password Routes Removed', () => {
+    it('does not expose password recovery API routes', async () => {
+      const forgotRes = await request(app)
         .post('/api/auth/forgot-password')
         .send({ email: emailB });
+      expect(forgotRes.status).toBe(404);
 
-      expect(res.status).toBe(503);
-      expect(res.body.code).toBe('EMAIL_SERVICE_UNAVAILABLE');
-    });
+      const verifyRes = await request(app).get('/api/auth/reset-password/verify?token=abc');
+      expect(verifyRes.status).toBe(404);
 
-    it('issues SHA-256 single-use token when mailer is available, prevents email enumeration, resets password, and revokes sessions', async () => {
-      sentEmails.length = 0;
-      setMailTransportOverride({
-        sendMail: async (payload) => {
-          sentEmails.push(payload);
-        },
-      });
-
-      // Login User B so there is an active session to revoke upon password reset
-      const loginB = await request(app)
-        .post('/api/auth/login')
-        .send({ email: emailB, password: initialPassword });
-      expect(loginB.status).toBe(200);
-      const activeTokenB = loginB.body.data.token as string;
-
-      // Non-existent email returns identical generic 200 message without sending email
-      const missingRes = await request(app)
-        .post('/api/auth/forgot-password')
-        .send({ email: 'does_not_exist@codebreak.dev' });
-      expect(missingRes.status).toBe(200);
-      expect(sentEmails.length).toBe(0);
-
-      // Registered email returns same generic message and dispatches link once
-      const reqRes = await request(app)
-        .post('/api/auth/forgot-password')
-        .send({ email: emailB });
-      expect(reqRes.status).toBe(200);
-      expect(reqRes.body.message).toBe(missingRes.body.message);
-      expect(sentEmails.length).toBe(1);
-
-      const urlMatch = sentEmails[0].text.match(/reset-password\?token=([a-f0-9]+)/i);
-      expect(urlMatch).not.toBeNull();
-      const rawToken = urlMatch![1];
-
-      // Token stored hashed in DB, never in plaintext
-      const dbTokens = await prisma.passwordResetToken.findMany({ where: { userId: userBId } });
-      expect(dbTokens.length).toBe(1);
-      expect(dbTokens[0].tokenHash).not.toBe(rawToken);
-      expect(dbTokens[0].usedAt).toBeNull();
-
-      // Verify valid token vs bogus token
-      const verifyOk = await request(app).get(`/api/auth/reset-password/verify?token=${rawToken}`);
-      expect(verifyOk.status).toBe(200);
-      expect(verifyOk.body.data.valid).toBe(true);
-
-      const verifyBad = await request(app).get('/api/auth/reset-password/verify?token=invalid_token_00000000');
-      expect(verifyBad.status).toBe(400);
-
-      // Reset password
-      const newPassword = 'UpdatedStrong@Password99';
       const resetRes = await request(app)
         .post('/api/auth/reset-password')
-        .send({ token: rawToken, newPassword, confirmPassword: newPassword });
-      expect(resetRes.status).toBe(200);
-
-      // Verify single-use: second attempt fails with 400
-      const replayRes = await request(app)
-        .post('/api/auth/reset-password')
-        .send({ token: rawToken, newPassword: 'Another@Password88', confirmPassword: 'Another@Password88' });
-      expect(replayRes.status).toBe(400);
-      expect(replayRes.body.code).toBe('INVALID_OR_EXPIRED_RESET_TOKEN');
-
-      // Previous active session was invalidated
-      const meAfterReset = await request(app)
-        .get('/api/auth/me')
-        .set('Authorization', `Bearer ${activeTokenB}`);
-      expect(meAfterReset.status).toBe(401);
-
-      // Old password rejected, new password accepted
-      const updatedUser = await prisma.user.findUnique({ where: { id: userBId } });
-      expect(await verifyPassword(initialPassword, updatedUser!.passwordHash)).toBe(false);
-      expect(await verifyPassword(newPassword, updatedUser!.passwordHash)).toBe(true);
-
-      const loginNew = await request(app)
-        .post('/api/auth/login')
-        .send({ email: emailB, password: newPassword });
-      expect(loginNew.status).toBe(200);
+        .send({ token: 'abc', newPassword: 'Password@999', confirmPassword: 'Password@999' });
+      expect(resetRes.status).toBe(404);
     });
   });
 
@@ -618,10 +550,10 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s 
     });
   });
 
-  describe('FEATURES 2 & 5 — UI Navigation Removal & Round 2/3 Code-Editor Paste Scope', () => {
+  describe('FEATURES 2 & 4 — UI Navigation Removal, R2/R3 Scoped Code Paste & Multiline Autosave Isolation', () => {
     const clientRoot = path.resolve(process.cwd(), '../client/src');
 
-    it('removes registration CTAs and contact links from public UI and login pages while keeping login & forgot password', () => {
+    it('removes registration CTAs, contact links, and forgot-password UI while keeping Logout from Other Device', () => {
       const filesToInspect = [
         'components/Navbar.tsx',
         'components/Footer.tsx',
@@ -636,18 +568,56 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, Password Reset, 5s 
         expect(content).not.toContain('/register');
         expect(content).not.toContain('/contact');
         expect(content).not.toContain('mailto:support@codebreak.dev');
+        expect(content).not.toContain('/forgot-password');
+        expect(content).not.toContain('/reset-password');
       }
 
       const loginContent = fs.readFileSync(path.join(clientRoot, 'pages/Login.tsx'), 'utf8');
       expect(loginContent).toContain('Logout from Other Device');
       expect(loginContent).toContain('Security Confirmation');
+      expect(loginContent).toContain('Cancel');
       expect(loginContent).toContain('Yes, Logout Other Device');
-      expect(loginContent).toContain('/forgot-password');
+      expect(loginContent).not.toContain('Forgot Password');
 
       const routerContent = fs.readFileSync(path.join(clientRoot, 'router/AppRouter.tsx'), 'utf8');
       expect(routerContent).not.toContain('/contact');
-      expect(routerContent).toContain('/forgot-password');
-      expect(routerContent).toContain('/reset-password');
+      expect(routerContent).not.toContain('/forgot-password');
+      expect(routerContent).not.toContain('/reset-password');
+      expect(fs.existsSync(path.join(clientRoot, 'pages/ForgotPassword.tsx'))).toBe(false);
+      expect(fs.existsSync(path.join(clientRoot, 'pages/ResetPassword.tsx'))).toBe(false);
+    });
+
+    it('preserves multiline pasted code indentation during Round 2 autosave without leaking across questions', async () => {
+      const loginRes = await request(app)
+        .post('/api/auth/login')
+        .send({ email: emailB, password: initialPassword });
+      expect(loginRes.status).toBe(200);
+      const token = loginRes.body.data.token as string;
+
+      const multilinePastedCode = [
+        'def solve(arr):',
+        '    total = 0',
+        '    for item in arr:',
+        '        total += item',
+        '    return total',
+      ].join('\n');
+
+      const saveQ1 = await request(app)
+        .post(`/api/questions/${r2QuestionId}/save`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ code: multilinePastedCode, language: 'python' });
+      expect(saveQ1.status).toBe(200);
+
+      const roundLoad = await request(app)
+        .get(`/api/rounds/${round2Id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(roundLoad.status).toBe(200);
+
+      const questions = roundLoad.body.data.round.questions as any[];
+      const q1 = questions.find((q) => q.id === r2QuestionId);
+      const q2 = questions.find((q) => q.id === r2Question2Id);
+      expect(q1.savedState?.code).toBe(multilinePastedCode);
+      expect(q2.savedState).toBeNull();
     });
 
     it('enables paste & context menu only inside authorized Round 2 and Round 3 code editors while keeping Round 1 and external copy/paste locked', () => {

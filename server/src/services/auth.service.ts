@@ -1,22 +1,17 @@
-import crypto from 'crypto';
 import { prisma } from '../config/db.js';
 import { signToken } from '../utils/jwt.js';
-import { env } from '../config/env.js';
 import { Role, PaymentStatus, ViolationType, Severity } from '@prisma/client';
 import { z } from 'zod';
 import {
   registerIndividualSchema,
   loginSchema,
   logoutOtherDeviceSchema,
-  forgotPasswordSchema,
-  resetPasswordSchema,
 } from '../validators/auth.validator.js';
 import { invalidateAuthSession, invalidateAuthUser } from '../utils/cache.js';
 import { hashPassword, verifyPassword } from '../utils/passwordHash.js';
 import { ContestService } from './contest.service.js';
 import { FullscreenTimerService } from './fullscreenTimer.service.js';
 import { disconnectUserSockets } from '../sockets/index.js';
-import { isMailerConfigured, sendPasswordResetEmail } from '../utils/mailer.js';
 import { logger } from '../utils/logger.js';
 
 function generateRandomNumber(length = 4): string {
@@ -46,10 +41,6 @@ async function withUserAuthLock<T>(userId: string, fn: () => Promise<T>): Promis
       userAuthLocks.delete(userId);
     }
   }
-}
-
-function hashResetToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
 export class AuthService {
@@ -476,194 +467,6 @@ export class AuthService {
         finalizedRounds,
       };
     });
-  }
-
-  /**
-   * Feature 3: Request password reset email with expiring single-use token.
-   */
-  static async requestPasswordReset(input: z.infer<typeof forgotPasswordSchema>) {
-    if (!isMailerConfigured()) {
-      const error: any = new Error(
-        'Password reset email delivery is currently unavailable on this server. Please contact a contest administrator.'
-      );
-      error.statusCode = 503;
-      error.code = 'EMAIL_SERVICE_UNAVAILABLE';
-      throw error;
-    }
-
-    const email = input.email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true, email: true, isActive: true },
-    });
-
-    if (user && user.isActive) {
-      const rawToken = crypto.randomBytes(32).toString('hex');
-      const tokenHash = hashResetToken(rawToken);
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + 15 * 60 * 1000); // 15 minutes
-
-      const record = await prisma.$transaction(async (tx) => {
-        await tx.passwordResetToken.updateMany({
-          where: { userId: user.id, usedAt: null },
-          data: { usedAt: now },
-        });
-        return tx.passwordResetToken.create({
-          data: {
-            userId: user.id,
-            tokenHash,
-            expiresAt,
-          },
-          select: { id: true },
-        });
-      });
-
-      const baseClientUrl = (env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
-      const resetUrl = `${baseClientUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
-
-      try {
-        await sendPasswordResetEmail(user.email, resetUrl);
-      } catch (mailErr) {
-        // Roll back token usability if dispatch failed
-        await prisma.passwordResetToken
-          .update({
-            where: { id: record.id },
-            data: { usedAt: new Date() },
-          })
-          .catch(() => {});
-        logger.error('Failed to dispatch password reset email', 'AuthService', {
-          userId: user.id,
-          error: String((mailErr as any)?.message || mailErr),
-        });
-        const error: any = new Error('Unable to send password reset email right now. Please try again later.');
-        error.statusCode = 503;
-        error.code = 'EMAIL_DELIVERY_FAILED';
-        throw error;
-      }
-
-      await prisma.auditLog.create({
-        data: {
-          actorId: user.id,
-          actorEmail: user.email,
-          action: 'PASSWORD_RESET_REQUESTED',
-          entity: 'User',
-          entityId: user.id,
-          metadata: JSON.stringify({ tokenId: record.id, expiresAt: expiresAt.toISOString() }),
-        },
-      });
-    }
-
-    return {
-      message: 'If an active account is registered with that email address, a password reset link has been sent.',
-    };
-  }
-
-  /**
-   * Feature 3: Verify validity of an unconsumed, unexpired reset token.
-   */
-  static async verifyPasswordResetToken(rawToken: string) {
-    const tokenHash = hashResetToken(rawToken);
-    const now = new Date();
-
-    const record = await prisma.passwordResetToken.findUnique({
-      where: { tokenHash },
-      include: { user: { select: { id: true, isActive: true } } },
-    });
-
-    if (!record || record.usedAt || record.expiresAt <= now || !record.user?.isActive) {
-      const error: any = new Error('This password reset link is invalid or has expired.');
-      error.statusCode = 400;
-      error.code = 'INVALID_OR_EXPIRED_RESET_TOKEN';
-      throw error;
-    }
-
-    return {
-      valid: true,
-      expiresAt: record.expiresAt.toISOString(),
-    };
-  }
-
-  /**
-   * Feature 3: Consume single-use reset token, update hashed password, and revoke active sessions.
-   */
-  static async resetPassword(input: z.infer<typeof resetPasswordSchema>) {
-    const tokenHash = hashResetToken(input.token);
-    const now = new Date();
-    const newPasswordHash = await hashPassword(input.newPassword, 10);
-
-    const updatedUser = await prisma.$transaction(async (tx) => {
-      // Atomically claim the single-use token so concurrent submissions cannot reuse it
-      const claimed = await tx.passwordResetToken.updateMany({
-        where: {
-          tokenHash,
-          usedAt: null,
-          expiresAt: { gt: now },
-        },
-        data: { usedAt: now },
-      });
-
-      if (claimed.count !== 1) {
-        const error: any = new Error('This password reset link is invalid or has already been used.');
-        error.statusCode = 400;
-        error.code = 'INVALID_OR_EXPIRED_RESET_TOKEN';
-        throw error;
-      }
-
-      const tokenRecord = await tx.passwordResetToken.findUnique({
-        where: { tokenHash },
-        include: { user: { select: { id: true, email: true, isActive: true } } },
-      });
-
-      if (!tokenRecord || !tokenRecord.user?.isActive) {
-        const error: any = new Error('Account is inactive or unavailable.');
-        error.statusCode = 400;
-        error.code = 'INVALID_OR_EXPIRED_RESET_TOKEN';
-        throw error;
-      }
-
-      await tx.user.update({
-        where: { id: tokenRecord.user.id },
-        data: { passwordHash: newPasswordHash },
-      });
-
-      // Invalidate any other outstanding reset tokens for this user
-      await tx.passwordResetToken.updateMany({
-        where: { userId: tokenRecord.user.id, usedAt: null },
-        data: { usedAt: now },
-      });
-
-      // Revoke ALL active sessions for this user
-      await tx.userSession.updateMany({
-        where: {
-          userId: tokenRecord.user.id,
-          OR: [{ isActive: true }, { revokedAt: null }],
-        },
-        data: { isActive: false, revokedAt: now },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          actorId: tokenRecord.user.id,
-          actorEmail: tokenRecord.user.email,
-          action: 'PASSWORD_RESET_COMPLETED',
-          entity: 'User',
-          entityId: tokenRecord.user.id,
-          metadata: JSON.stringify({ resetAt: now.toISOString() }),
-        },
-      });
-
-      return tokenRecord.user;
-    });
-
-    invalidateAuthUser(updatedUser.id);
-    FullscreenTimerService.clearAllUserCountdowns(updatedUser.id);
-    await disconnectUserSockets(updatedUser.id, { reason: 'PASSWORD_RESET' });
-
-    logger.security(`Password reset completed for user ${updatedUser.id}`, 'AuthService');
-
-    return {
-      message: 'Your password has been reset successfully. Please sign in with your new password.',
-    };
   }
 
   static async invalidateSession(sessionId: string) {

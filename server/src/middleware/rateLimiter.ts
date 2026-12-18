@@ -99,39 +99,3 @@ export const generalLimiter = rateLimit({
     code: 'RATE_LIMIT_EXCEEDED',
   },
 });
-
-/**
- * Rate limiters for Forgot Password / Reset Password recovery flow.
- * Limits both recovery email requests and token verification/reset submissions.
- */
-export const passwordResetLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: { trustProxy: false, xForwardedForHeader: false },
-  keyGenerator: (req) => {
-    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const ip = req.ip || 'unknown';
-    return rawEmail ? `pwd-reset:${ip}:${rawEmail}` : `pwd-reset:${ip}`;
-  },
-  message: {
-    success: false,
-    message: 'Too many password recovery attempts. Please try again after 15 minutes.',
-    code: 'RATE_LIMIT_EXCEEDED',
-  },
-});
-
-export const passwordResetVerifyLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: { trustProxy: false, xForwardedForHeader: false },
-  keyGenerator: (req) => `pwd-verify:${req.ip || 'unknown'}`,
-  message: {
-    success: false,
-    message: 'Too many reset verification attempts. Please try again after 15 minutes.',
-    code: 'RATE_LIMIT_EXCEEDED',
-  },
-});

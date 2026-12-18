@@ -109,7 +109,6 @@ model User {
   payments     Payment[]
   sessions     UserSession[]
   roundProgress ParticipantRoundProgress[]
-  passwordResetTokens PasswordResetToken[]
 
   @@index([email])
 }
@@ -385,20 +384,6 @@ model ParticipantRoundProgress {
   @@unique([userId, roundId])
   @@index([userId, status])
   @@index([roundId])
-}
-
-model PasswordResetToken {
-  id        String    @id @default(uuid())
-  userId    String
-  tokenHash String    @unique
-  expiresAt DateTime
-  usedAt    DateTime?
-  createdAt DateTime  @default(now())
-
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, usedAt])
-  @@index([expiresAt])
 }
 
 

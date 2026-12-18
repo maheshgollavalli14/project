@@ -4,9 +4,6 @@ import {
   registerIndividualSchema,
   loginSchema,
   logoutOtherDeviceSchema,
-  forgotPasswordSchema,
-  verifyResetTokenSchema,
-  resetPasswordSchema,
 } from '../validators/auth.validator.js';
 import { setAuthCookie, clearAuthCookie, COOKIE_NAME, verifyToken, verifyTokenIgnoringExpiration } from '../utils/jwt.js';
 import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
@@ -73,50 +70,6 @@ export class AuthController {
         success: true,
         message: 'Signed out from other device and logged in successfully.',
         data: result,
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  static async forgotPassword(req: Request, res: Response, next: NextFunction) {
-    try {
-      const validated = forgotPasswordSchema.parse(req.body);
-      const result = await AuthService.requestPasswordReset(validated);
-
-      res.status(200).json({
-        success: true,
-        message: result.message,
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  static async verifyResetToken(req: Request, res: Response, next: NextFunction) {
-    try {
-      const validated = verifyResetTokenSchema.parse({
-        token: typeof req.query.token === 'string' ? req.query.token : '',
-      });
-      const result = await AuthService.verifyPasswordResetToken(validated.token);
-
-      res.status(200).json({
-        success: true,
-        data: result,
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  static async resetPassword(req: Request, res: Response, next: NextFunction) {
-    try {
-      const validated = resetPasswordSchema.parse(req.body);
-      const result = await AuthService.resetPassword(validated);
-
-      res.status(200).json({
-        success: true,
-        message: result.message,
       });
     } catch (err) {
       next(err);

@@ -22,20 +22,3 @@ export const logoutOtherDeviceSchema = z.object({
   email: z.string().email('Invalid email address'),
   password: z.string().min(1, 'Password is required'),
 });
-
-export const forgotPasswordSchema = z.object({
-  email: z.string().email('Invalid email address'),
-});
-
-export const verifyResetTokenSchema = z.object({
-  token: z.string().min(16, 'Invalid or malformed reset token'),
-});
-
-export const resetPasswordSchema = z.object({
-  token: z.string().min(16, 'Invalid or malformed reset token'),
-  newPassword: z.string().min(6, 'Password must be at least 6 characters'),
-  confirmPassword: z.string().min(1, 'Password confirmation is required'),
-}).refine((data) => data.newPassword === data.confirmPassword, {
-  message: 'Passwords do not match',
-  path: ['confirmPassword'],
-});
