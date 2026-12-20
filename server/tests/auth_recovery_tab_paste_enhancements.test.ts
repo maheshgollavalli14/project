@@ -553,11 +553,10 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
   describe('FEATURES 2 & 4 — Restored Public Registration UI, Contact/Forgot-Password Removal, R2/R3 Paste & Isolation', () => {
     const clientRoot = path.resolve(process.cwd(), '../client/src');
 
-    it('restores /register UI across Navbar, Home, Rules, Login, and AppRouter; restores Dashboard nav; removes Sign in Arena from Home and Participant Sign In from About', () => {
+    it('retains /register UI across Navbar, Home, Login, and AppRouter; removes Accept Rules & Register from Rules; keeps Dashboard nav and Home/About cleanup', () => {
       const filesWithRegister = [
         'components/Navbar.tsx',
         'pages/Home.tsx',
-        'pages/Rules.tsx',
         'pages/Login.tsx',
         'router/AppRouter.tsx',
       ];
@@ -570,6 +569,11 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
         expect(content).not.toContain('/forgot-password');
         expect(content).not.toContain('/reset-password');
       }
+
+      const rulesContent = fs.readFileSync(path.join(clientRoot, 'pages/Rules.tsx'), 'utf8');
+      expect(rulesContent).toContain('Official Rules & Regulations');
+      expect(rulesContent).not.toContain('/register');
+      expect(rulesContent).not.toContain('Accept Rules');
 
       const navContent = fs.readFileSync(path.join(clientRoot, 'components/Navbar.tsx'), 'utf8');
       expect(navContent).toContain("name: 'Dashboard'");
