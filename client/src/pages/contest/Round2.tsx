@@ -434,10 +434,26 @@ export const Round2: React.FC = () => {
               {/* Sample Test Results Drawer for Run Code */}
               {runResults && (
                 <div className="space-y-3 pt-4 border-t border-purple-500/15">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="text-xs font-mono font-bold uppercase tracking-wider text-purple-300">
                       Sample Test Output:
                     </span>
+                    {(typeof runResults.compilationTimeMs === 'number' || typeof runResults.runtimeMs === 'number') && (
+                      <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400">
+                        {typeof runResults.compilationTimeMs === 'number' && runResults.compilationTimeMs > 0 && (
+                          <span>
+                            Compilation Time:{' '}
+                            <span className="text-slate-200">{runResults.compilationTimeMs}ms</span>
+                          </span>
+                        )}
+                        {typeof runResults.runtimeMs === 'number' && runResults.overallStatus !== 'COMPILATION_ERROR' && (
+                          <span>
+                            Execution Time:{' '}
+                            <span className="text-slate-200">{runResults.runtimeMs}ms</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {runResults.testResults?.map((t: any, i: number) => (
@@ -451,7 +467,11 @@ export const Round2: React.FC = () => {
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-bold">Sample Case #{i + 1}</span>
-                        <span>{t.runtimeMs}ms</span>
+                        <span>
+                          {t.status === 'COMPILATION_ERROR'
+                            ? 'Compilation Error'
+                            : `Execution Time: ${t.runtimeMs}ms`}
+                        </span>
                       </div>
                       {t.input && <div>Input: {t.input}</div>}
                       {t.actualOutput && <div>Output: {t.actualOutput}</div>}

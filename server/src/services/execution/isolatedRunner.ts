@@ -97,6 +97,7 @@ export interface ExecutionResult {
   score: number;
   totalScore: number;
   runtimeMs: number;
+  compilationTimeMs?: number;
   memoryKb: number;
   passedTests: number;
   totalTests: number;
@@ -245,23 +246,48 @@ export class IsolatedRunner {
       });
 
       // 2. Compilation step (for compiled languages Java, C++, C)
+      let compilationTimeMs = 0;
       if (normalizedLang === 'java') {
         const compileResult = await this.compileJava(workDir, sourceFile);
+        compilationTimeMs = compileResult.compilationTimeMs;
         if (!compileResult.success) {
-          logger.warn('Java compilation failed', 'IsolatedRunner', { error: compileResult.error });
-          return this.createCompilationErrorResult(testCases, compileResult.error || 'Java Compilation Error');
+          logger.warn('Java compilation failed', 'IsolatedRunner', {
+            error: compileResult.error,
+            compilationTimeMs,
+          });
+          return this.createCompilationErrorResult(
+            testCases,
+            compileResult.error || 'Java Compilation Error',
+            compilationTimeMs
+          );
         }
       } else if (normalizedLang === 'cpp' || normalizedLang === 'c++') {
         const compileResult = await this.compileCpp(workDir, sourceFile);
+        compilationTimeMs = compileResult.compilationTimeMs;
         if (!compileResult.success) {
-          logger.warn('C++ compilation failed', 'IsolatedRunner', { error: compileResult.error });
-          return this.createCompilationErrorResult(testCases, compileResult.error || 'C++ Compilation Error');
+          logger.warn('C++ compilation failed', 'IsolatedRunner', {
+            error: compileResult.error,
+            compilationTimeMs,
+          });
+          return this.createCompilationErrorResult(
+            testCases,
+            compileResult.error || 'C++ Compilation Error',
+            compilationTimeMs
+          );
         }
       } else if (normalizedLang === 'c') {
         const compileResult = await this.compileC(workDir, sourceFile);
+        compilationTimeMs = compileResult.compilationTimeMs;
         if (!compileResult.success) {
-          logger.warn('C compilation failed', 'IsolatedRunner', { error: compileResult.error });
-          return this.createCompilationErrorResult(testCases, compileResult.error || 'C Compilation Error');
+          logger.warn('C compilation failed', 'IsolatedRunner', {
+            error: compileResult.error,
+            compilationTimeMs,
+          });
+          return this.createCompilationErrorResult(
+            testCases,
+            compileResult.error || 'C Compilation Error',
+            compilationTimeMs
+          );
         }
       }
 
@@ -313,6 +339,7 @@ export class IsolatedRunner {
         score: earnedWeight,
         totalScore: totalWeight,
         runtimeMs: totalRuntime,
+        compilationTimeMs,
         memoryKb: peakMemoryKb > 0 ? peakMemoryKb : baseFootprintKb,
         passedTests: passedCount,
         totalTests: testCases.length,
@@ -329,12 +356,17 @@ export class IsolatedRunner {
     }
   }
 
-  private static createCompilationErrorResult(testCases: TestCaseInput[], errorMessage: string): ExecutionResult {
+  private static createCompilationErrorResult(
+    testCases: TestCaseInput[],
+    errorMessage: string,
+    compilationTimeMs = 0
+  ): ExecutionResult {
     return {
       overallStatus: 'COMPILATION_ERROR',
       score: 0,
       totalScore: testCases.reduce((acc, t) => acc + t.weight, 0),
       runtimeMs: 0,
+      compilationTimeMs,
       memoryKb: 0,
       passedTests: 0,
       totalTests: testCases.length,
@@ -410,12 +442,20 @@ export class IsolatedRunner {
     workDir: string,
     failPrefix: string,
     missingCompilerMsg: string
-  ): Promise<{ success: boolean; error?: string }> {
+  ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     return new Promise((resolve) => {
+      let compileStartNs = process.hrtime.bigint();
       const proc = spawn(cmd, args, {
         cwd: workDir,
         env: this.getExecutionEnv(),
       });
+
+      proc.once('spawn', () => {
+        compileStartNs = process.hrtime.bigint();
+      });
+
+      const getCompilationTimeMs = () =>
+        Math.max(0, Math.round(Number(process.hrtime.bigint() - compileStartNs) / 1_000_000));
 
       let stderr = '';
       let stdout = '';
@@ -435,35 +475,49 @@ export class IsolatedRunner {
 
       proc.on('close', (code) => {
         clearTimeout(timer);
+        const compilationTimeMs = getCompilationTimeMs();
         if (timedOut) {
-          resolve({ success: false, error: `${failPrefix}: Compilation timed out` });
+          resolve({ success: false, error: `${failPrefix}: Compilation timed out`, compilationTimeMs });
         } else if (code === 0) {
-          resolve({ success: true });
+          resolve({ success: true, compilationTimeMs });
         } else {
           const err = (stderr || stdout || failPrefix).trim();
-          resolve({ success: false, error: err.slice(0, 2000) });
+          resolve({ success: false, error: err.slice(0, 2000), compilationTimeMs });
         }
       });
 
       proc.on('error', (err) => {
         clearTimeout(timer);
-        resolve({ success: false, error: `${missingCompilerMsg}: ${err.message}` });
+        resolve({
+          success: false,
+          error: `${missingCompilerMsg}: ${err.message}`,
+          compilationTimeMs: getCompilationTimeMs(),
+        });
       });
     });
   }
 
-  private static async compileJava(workDir: string, sourceFile: string): Promise<{ success: boolean; error?: string }> {
+  private static async compileJava(
+    workDir: string,
+    sourceFile: string
+  ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     const fileName = path.basename(sourceFile);
     return this.runCompilerCommand('javac', [fileName], workDir, 'Java Compilation failed', 'Java compiler not available');
   }
 
-  private static async compileCpp(workDir: string, sourceFile: string): Promise<{ success: boolean; error?: string }> {
+  private static async compileCpp(
+    workDir: string,
+    sourceFile: string
+  ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     const fileName = path.basename(sourceFile);
     const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
     return this.runCompilerCommand('g++', ['-O2', '-std=c++17', '-o', exeName, fileName], workDir, 'C++ compilation failed', 'C++ compiler (g++) not available');
   }
 
-  private static async compileC(workDir: string, sourceFile: string): Promise<{ success: boolean; error?: string }> {
+  private static async compileC(
+    workDir: string,
+    sourceFile: string
+  ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     const fileName = path.basename(sourceFile);
     const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
     return this.runCompilerCommand('gcc', ['-O2', '-std=c11', '-o', exeName, fileName], workDir, 'C compilation failed', 'C compiler (gcc) not available');
@@ -543,6 +597,7 @@ export class IsolatedRunner {
     const memoryLimitKb = Math.max(8, Math.floor(memoryLimitMb)) * 1024;
 
     return new Promise((resolve) => {
+      let startNs = process.hrtime.bigint();
       let isTimedOut = false;
       let isMemoryExceeded = false;
       let peakMemoryKb = 0;
@@ -551,6 +606,11 @@ export class IsolatedRunner {
       const child = spawn(cmd, args, {
         cwd: workDir,
         env: execEnv,
+      });
+
+      // Start execution timing once the process actually starts running
+      child.once('spawn', () => {
+        startNs = process.hrtime.bigint();
       });
 
       let stdout = '';
