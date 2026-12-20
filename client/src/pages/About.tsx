@@ -74,9 +74,6 @@ export const About: React.FC = () => {
           <Link to="/rounds">
             <GradientButton variant="secondary" size="sm">Explore Rounds</GradientButton>
           </Link>
-          <Link to="/register">
-            <GradientButton size="sm">Register Now</GradientButton>
-          </Link>
         </div>
       </div>
     </div>

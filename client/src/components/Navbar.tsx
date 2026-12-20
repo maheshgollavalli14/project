@@ -15,6 +15,9 @@ export const Navbar: React.FC = () => {
     { name: 'Rounds', path: '/rounds' },
     { name: 'Rules', path: '/rules' },
     { name: 'Leaderboard', path: '/leaderboard' },
+    ...(isAuthenticated && user && user.role !== 'ADMIN'
+      ? [{ name: 'Dashboard', path: '/dashboard' }]
+      : []),
   ];
 
   const isActive = (path: string) => location.pathname === path;

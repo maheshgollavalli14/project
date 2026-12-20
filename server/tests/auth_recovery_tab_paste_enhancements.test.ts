@@ -553,11 +553,10 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
   describe('FEATURES 2 & 4 — Restored Public Registration UI, Contact/Forgot-Password Removal, R2/R3 Paste & Isolation', () => {
     const clientRoot = path.resolve(process.cwd(), '../client/src');
 
-    it('restores /register UI across Login, Navbar, Home, About, Rules, and AppRouter while keeping Contact & Forgot Password removed', () => {
+    it('restores /register UI across Navbar, Home, Rules, Login, and AppRouter; restores Dashboard nav; removes Sign in Arena from Home and Participant Sign In from About', () => {
       const filesWithRegister = [
         'components/Navbar.tsx',
         'pages/Home.tsx',
-        'pages/About.tsx',
         'pages/Rules.tsx',
         'pages/Login.tsx',
         'router/AppRouter.tsx',
@@ -571,6 +570,23 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
         expect(content).not.toContain('/forgot-password');
         expect(content).not.toContain('/reset-password');
       }
+
+      const navContent = fs.readFileSync(path.join(clientRoot, 'components/Navbar.tsx'), 'utf8');
+      expect(navContent).toContain("name: 'Dashboard'");
+      expect(navContent).toContain("path: '/dashboard'");
+      expect(navContent).toContain('Admin Panel');
+
+      const homeContent = fs.readFileSync(path.join(clientRoot, 'pages/Home.tsx'), 'utf8');
+      expect(homeContent).not.toContain('/login');
+      expect(homeContent).not.toContain('Sign in Arena');
+      expect(homeContent).not.toContain('SIGN IN TO ARENA');
+      expect(homeContent).toContain('Enter Round 1 Arena');
+
+      const aboutContent = fs.readFileSync(path.join(clientRoot, 'pages/About.tsx'), 'utf8');
+      expect(aboutContent).toContain('Explore Rounds');
+      expect(aboutContent).toContain('/rounds');
+      expect(aboutContent).not.toContain('Participant Sign In');
+      expect(aboutContent).not.toContain('/login');
 
       const footerContent = fs.readFileSync(path.join(clientRoot, 'components/Footer.tsx'), 'utf8');
       expect(footerContent).not.toContain('/contact');

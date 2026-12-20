@@ -1,10 +1,62 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { GradientButton } from '../components/ui/GradientButton.js';
 import { GlassCard } from '../components/ui/GlassCard.js';
+import { useAuthStore } from '../stores/authStore.js';
+import { useContestStore } from '../stores/contestStore.js';
+import { api } from '../services/api.js';
 import { Terminal, User, Users, Trophy, Award, ArrowRight, Shield, Zap, Code, Sparkles, CheckCircle } from 'lucide-react';
 
 export const Home: React.FC = () => {
+  const { isAuthenticated, user } = useAuthStore();
+  const { contest, setContest } = useContestStore();
+  const [userQualification, setUserQualification] = useState<any>(null);
+
+  const isParticipant = Boolean(isAuthenticated && user && user.role !== 'ADMIN');
+  const isAdmin = Boolean(isAuthenticated && user?.role === 'ADMIN');
+
+  useEffect(() => {
+    if (!isParticipant) return;
+    let active = true;
+    api
+      .get('/api/contests/current')
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data?.contest) {
+          setContest(res.data.contest);
+          if (res.data.userQualification) {
+            setUserQualification(res.data.userQualification);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isParticipant, setContest]);
+
+  const activeRound =
+    contest?.rounds?.find((r) => r.status === 'ACTIVE' && !r.isFinalized && !(r as any).isLocked) ||
+    contest?.rounds?.find((r) => r.status === 'ACTIVE');
+  const canEnterRound3 = isAdmin || Boolean(userQualification?.canAccessRound3);
+
+  const getParticipantCta = (): { to: string; label: string } => {
+    if (activeRound && !(activeRound.isFinalized || (activeRound as any).isLocked)) {
+      if (activeRound.roundNumber === 1) {
+        return { to: '/contest/round-1', label: 'Enter Round 1 Arena' };
+      }
+      if (activeRound.roundNumber === 2) {
+        return { to: '/contest/round-2', label: 'Enter Round 2 Arena' };
+      }
+      if (activeRound.roundNumber === 3 && canEnterRound3) {
+        return { to: '/contest/round-3', label: 'Enter Round 3 (Grand Finale)' };
+      }
+    }
+    return { to: '/dashboard', label: 'Go to Dashboard' };
+  };
+
+  const participantCta = getParticipantCta();
+
   return (
     <div className="relative overflow-hidden">
       {/* Radial purple glow background */}
@@ -40,11 +92,25 @@ export const Home: React.FC = () => {
 
           {/* Call to Actions */}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link to="/register">
-              <GradientButton size="lg" rightIcon={<ArrowRight className="w-5 h-5" />}>
-                REGISTER NOW
-              </GradientButton>
-            </Link>
+            {isParticipant ? (
+              <Link to={participantCta.to}>
+                <GradientButton size="lg" rightIcon={<ArrowRight className="w-5 h-5" />}>
+                  {participantCta.label}
+                </GradientButton>
+              </Link>
+            ) : isAdmin ? (
+              <Link to="/admin">
+                <GradientButton size="lg" rightIcon={<ArrowRight className="w-5 h-5" />}>
+                  Open Admin Panel
+                </GradientButton>
+              </Link>
+            ) : (
+              <Link to="/register">
+                <GradientButton size="lg" rightIcon={<ArrowRight className="w-5 h-5" />}>
+                  REGISTER NOW
+                </GradientButton>
+              </Link>
+            )}
             <Link to="/about">
               <GradientButton size="lg" variant="secondary">
                 LEARN MORE
@@ -248,11 +314,25 @@ export const Home: React.FC = () => {
           <p className="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto mb-8">
             Enter the competition arena as an individual competitor and test your algorithmic speed and precision.
           </p>
-          <Link to="/register">
-            <GradientButton size="lg" className="px-10 py-4 text-lg">
-              ENTER CODEBREAK 2026
-            </GradientButton>
-          </Link>
+          {isParticipant ? (
+            <Link to={participantCta.to}>
+              <GradientButton size="lg" className="px-10 py-4 text-lg">
+                {participantCta.label}
+              </GradientButton>
+            </Link>
+          ) : isAdmin ? (
+            <Link to="/admin">
+              <GradientButton size="lg" className="px-10 py-4 text-lg">
+                Open Admin Panel
+              </GradientButton>
+            </Link>
+          ) : (
+            <Link to="/register">
+              <GradientButton size="lg" className="px-10 py-4 text-lg">
+                ENTER CODEBREAK 2026
+              </GradientButton>
+            </Link>
+          )}
         </div>
       </section>
     </div>
