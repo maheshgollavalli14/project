@@ -451,6 +451,17 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
       );
       expect(ce.overallStatus).toBe('COMPILATION_ERROR');
 
+      // Fast-exiting C binary that ignores large stdin must return WRONG_ANSWER without EPIPE crash
+      const largeIgnoredStdin = Array.from({ length: 10000 }, (_, i) => i).join(' ');
+      const fastExitWrong = await IsolatedRunner.executeCode(
+        'c',
+        '#include <stdio.h>\nint main(){ printf("wrong\\n"); return 0; }',
+        [{ id: 't_epipe', input: largeIgnoredStdin, expectedOutput: '42', isPublic: true, weight: 1 }],
+        1500,
+        128
+      );
+      expect(fastExitWrong.overallStatus).toBe('WRONG_ANSWER');
+
       const re = await IsolatedRunner.executeCode(
         'python',
         'x = 1 / 0\nprint(x)',

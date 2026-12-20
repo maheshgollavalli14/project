@@ -607,13 +607,25 @@ export class IsolatedRunner {
         this.killProcessTree(child);
       }, timeLimitMs);
 
-      // Write test case input to stdin
-      if (tc.input) {
-        // Ensure input ends with newline for line-based readers
-        const inputData = tc.input.endsWith('\n') ? tc.input : `${tc.input}\n`;
-        child.stdin.write(inputData);
+      // Guard child.stdin against EPIPE when fast-exiting C/C++/Python binaries close fd 0 before reading stdin
+      if (child.stdin) {
+        child.stdin.on('error', () => {
+          // Safe to ignore EPIPE / ERR_STREAM_DESTROYED when child exits early
+        });
+        if (tc.input) {
+          const inputData = tc.input.endsWith('\n') ? tc.input : `${tc.input}\n`;
+          try {
+            child.stdin.write(inputData);
+          } catch {
+            // Ignore synchronous write error if child already exited
+          }
+        }
+        try {
+          child.stdin.end();
+        } catch {
+          // Ignore stream end error
+        }
       }
-      child.stdin.end();
 
       child.stdout.on('data', (data) => {
         if (stdout.length < 100000) {
