@@ -550,41 +550,114 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
     });
   });
 
-  describe('FEATURES 2 & 4 — UI Navigation Removal, R2/R3 Scoped Code Paste & Multiline Autosave Isolation', () => {
+  describe('FEATURES 2 & 4 — Restored Public Registration UI, Contact/Forgot-Password Removal, R2/R3 Paste & Isolation', () => {
     const clientRoot = path.resolve(process.cwd(), '../client/src');
 
-    it('removes registration CTAs, contact links, and forgot-password UI while keeping Logout from Other Device', () => {
-      const filesToInspect = [
+    it('restores /register UI across Login, Navbar, Home, About, Rules, and AppRouter while keeping Contact & Forgot Password removed', () => {
+      const filesWithRegister = [
         'components/Navbar.tsx',
-        'components/Footer.tsx',
         'pages/Home.tsx',
         'pages/About.tsx',
         'pages/Rules.tsx',
         'pages/Login.tsx',
+        'router/AppRouter.tsx',
       ];
 
-      for (const rel of filesToInspect) {
+      for (const rel of filesWithRegister) {
         const content = fs.readFileSync(path.join(clientRoot, rel), 'utf8');
-        expect(content).not.toContain('/register');
+        expect(content).toContain('/register');
         expect(content).not.toContain('/contact');
         expect(content).not.toContain('mailto:support@codebreak.dev');
         expect(content).not.toContain('/forgot-password');
         expect(content).not.toContain('/reset-password');
       }
 
+      const footerContent = fs.readFileSync(path.join(clientRoot, 'components/Footer.tsx'), 'utf8');
+      expect(footerContent).not.toContain('/contact');
+      expect(footerContent).not.toContain('mailto:support@codebreak.dev');
+
       const loginContent = fs.readFileSync(path.join(clientRoot, 'pages/Login.tsx'), 'utf8');
       expect(loginContent).toContain('Logout from Other Device');
       expect(loginContent).toContain('Security Confirmation');
       expect(loginContent).toContain('Cancel');
       expect(loginContent).toContain('Yes, Logout Other Device');
+      expect(loginContent).toContain('/register');
       expect(loginContent).not.toContain('Forgot Password');
 
+      const registerContent = fs.readFileSync(path.join(clientRoot, 'pages/Register.tsx'), 'utf8');
+      expect(registerContent).toContain('/api/auth/register');
+
       const routerContent = fs.readFileSync(path.join(clientRoot, 'router/AppRouter.tsx'), 'utf8');
+      expect(routerContent).toContain('/register');
       expect(routerContent).not.toContain('/contact');
       expect(routerContent).not.toContain('/forgot-password');
       expect(routerContent).not.toContain('/reset-password');
       expect(fs.existsSync(path.join(clientRoot, 'pages/ForgotPassword.tsx'))).toBe(false);
       expect(fs.existsSync(path.join(clientRoot, 'pages/ResetPassword.tsx'))).toBe(false);
+    });
+
+    it('registers a new public participant via /api/auth/register, blocks duplicates/weak passwords, and logs in cleanly', async () => {
+      const regEmail = `public_reg_${Date.now()}@codebreak.dev`;
+      const regPassword = 'RegPassword@123';
+
+      // Weak password (<6 chars) rejected by validation
+      const weakRes = await request(app).post('/api/auth/register').send({
+        fullName: 'Test Weak',
+        college: 'Test Inst',
+        email: regEmail,
+        phone: '+91 9876500001',
+        password: '123',
+        confirmPassword: '123',
+      });
+      expect(weakRes.status).toBe(400);
+
+      // Valid public registration succeeds and hashes password
+      const regRes = await request(app).post('/api/auth/register').send({
+        fullName: 'Public Registrant',
+        college: 'IIT Madras',
+        email: regEmail,
+        phone: '+91 9876500002',
+        password: regPassword,
+        confirmPassword: regPassword,
+      });
+      expect(regRes.status).toBe(201);
+      expect(regRes.body.success).toBe(true);
+      expect(regRes.body.data.token).toBeTruthy();
+      expect(regRes.body.data.user.email).toBe(regEmail);
+
+      const createdUserId = regRes.body.data.user.id as string;
+      const regToken = regRes.body.data.token as string;
+
+      try {
+        // Duplicate email registration rejected
+        const dupRes = await request(app).post('/api/auth/register').send({
+          fullName: 'Duplicate User',
+          college: 'IIT Madras',
+          email: regEmail,
+          phone: '+91 9876500003',
+          password: regPassword,
+          confirmPassword: regPassword,
+        });
+        expect(dupRes.status).toBe(400);
+        expect(dupRes.body.code).toBe('EMAIL_ALREADY_EXISTS');
+
+        // Logout & verify newly registered participant can log in via /api/auth/login
+        const outRes = await request(app)
+          .post('/api/auth/logout')
+          .set('Authorization', `Bearer ${regToken}`);
+        expect(outRes.status).toBe(200);
+
+        const loginRes = await request(app).post('/api/auth/login').send({
+          email: regEmail,
+          password: regPassword,
+        });
+        expect(loginRes.status).toBe(200);
+        expect(loginRes.body.data.user.email).toBe(regEmail);
+      } finally {
+        await prisma.userSession.deleteMany({ where: { userId: createdUserId } });
+        await prisma.profile.deleteMany({ where: { userId: createdUserId } });
+        await prisma.user.delete({ where: { id: createdUserId } }).catch(() => {});
+      }
     });
 
     it('preserves multiline pasted code indentation during Round 2 autosave without leaking across questions', async () => {

@@ -99,9 +99,12 @@ export const Navbar: React.FC = () => {
             ) : (
               <div className="flex items-center gap-3">
                 <Link to="/login">
-                  <GradientButton size="sm">
+                  <GradientButton size="sm" variant="ghost">
                     Sign In
                   </GradientButton>
+                </Link>
+                <Link to="/register">
+                  <GradientButton size="sm">Register Now</GradientButton>
                 </Link>
               </div>
             )}
@@ -158,9 +161,12 @@ export const Navbar: React.FC = () => {
             ) : (
               <>
                 <Link to="/login" onClick={() => setMobileMenuOpen(false)}>
-                  <GradientButton className="w-full">
+                  <GradientButton variant="secondary" className="w-full">
                     Sign In
                   </GradientButton>
+                </Link>
+                <Link to="/register" onClick={() => setMobileMenuOpen(false)}>
+                  <GradientButton className="w-full">Register Now</GradientButton>
                 </Link>
               </>
             )}

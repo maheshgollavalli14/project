@@ -40,9 +40,9 @@ export const Home: React.FC = () => {
 
           {/* Call to Actions */}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-            <Link to="/login">
+            <Link to="/register">
               <GradientButton size="lg" rightIcon={<ArrowRight className="w-5 h-5" />}>
-                SIGN IN TO ARENA
+                REGISTER NOW
               </GradientButton>
             </Link>
             <Link to="/about">
@@ -248,7 +248,7 @@ export const Home: React.FC = () => {
           <p className="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto mb-8">
             Enter the competition arena as an individual competitor and test your algorithmic speed and precision.
           </p>
-          <Link to="/login">
+          <Link to="/register">
             <GradientButton size="lg" className="px-10 py-4 text-lg">
               ENTER CODEBREAK 2026
             </GradientButton>

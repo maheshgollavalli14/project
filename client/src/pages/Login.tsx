@@ -162,6 +162,21 @@ export const Login: React.FC = () => {
             </GradientButton>
           </form>
         </GlassCard>
+
+        {/* Footer link & Register CTA */}
+        <div className="text-center space-y-3">
+          <p className="text-xs text-slate-400">
+            Not registered yet?{' '}
+            <Link to="/register" className="text-purple-400 hover:text-purple-300 font-semibold underline">
+              Enroll for CODEBREAK 2026
+            </Link>
+          </p>
+          <Link to="/register" className="inline-block w-full">
+            <GradientButton type="button" variant="secondary" size="sm" className="w-full">
+              Register as Participant
+            </GradientButton>
+          </Link>
+        </div>
       </div>
 
       {/* Security Confirmation Dialog for Logout From Other Device */}

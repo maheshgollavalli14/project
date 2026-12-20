@@ -1,6 +1,8 @@
 import React from 'react';
 import { GlassCard } from '../components/ui/GlassCard.js';
+import { GradientButton } from '../components/ui/GradientButton.js';
 import { Shield, Clock, Award, User, Maximize2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 
 export const Rules: React.FC = () => {
   return (
@@ -84,6 +86,12 @@ export const Rules: React.FC = () => {
             <li><strong>Penalty Seconds:</strong> Total elapsed seconds from round start to problem acceptance. Lower penalty seconds win the tie.</li>
           </ol>
         </GlassCard>
+      </div>
+
+      <div className="mt-12 text-center">
+        <Link to="/register">
+          <GradientButton size="lg">Accept Rules &amp; Register</GradientButton>
+        </Link>
       </div>
     </div>
   );
