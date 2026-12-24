@@ -394,6 +394,7 @@ model ParticipantRoundProgress {
   startedAt     DateTime?
   submittedAt   DateTime?
   lockedAt      DateTime?
+  strikesResetAt DateTime? // set when an admin unlocks the round; earlier violations no longer count
   createdAt     DateTime               @default(now())
   updatedAt     DateTime               @updatedAt
 

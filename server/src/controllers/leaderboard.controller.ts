@@ -1,9 +1,11 @@
-import { Request, Response, NextFunction } from 'express';
+import { Response, NextFunction } from 'express';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { LeaderboardFreezeService } from '../services/leaderboardFreeze.service.js';
 import { prisma } from '../config/db.js';
 import { ScoringService } from '../services/scoring.service.js';
 
 export class LeaderboardController {
-  static async getLeaderboard(req: Request, res: Response, next: NextFunction) {
+  static async getLeaderboard(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const { contestId, roundId } = req.query;
 
@@ -21,16 +23,12 @@ export class LeaderboardController {
         return;
       }
 
-      const leaderboard = await ScoringService.getLeaderboard(
-        cId,
-        roundId as string | undefined
-      );
-
-      // Check if leaderboard is currently frozen
-      const frozenSetting = await prisma.contestSetting.findUnique({
-        where: { key: 'LEADERBOARD_FROZEN' },
-      });
-      const isFrozen = frozenSetting?.value === 'true';
+      // While frozen, everyone except admins sees the standings saved at the moment of freezing
+      const isFrozen = await LeaderboardFreezeService.isFrozen();
+      const leaderboard =
+        isFrozen && req.user?.role !== 'ADMIN'
+          ? await LeaderboardFreezeService.getEntries(cId, roundId as string | undefined)
+          : await ScoringService.getLeaderboard(cId, roundId as string | undefined);
 
       res.status(200).json({
         success: true,

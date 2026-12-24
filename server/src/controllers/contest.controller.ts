@@ -214,6 +214,7 @@ export class ContestController {
 
       // 2. Strict status check and per-user randomized question ordering for non-admin participants
       let participantQuestionOrder: string[] | null = null;
+      let strikesSince: { createdAt?: { gt: Date } } = {};
       if (req.user?.role !== 'ADMIN') {
         if (round.status === 'UPCOMING') {
           res.status(403).json({
@@ -244,6 +245,8 @@ export class ContestController {
             },
           },
         });
+
+        if (progress?.strikesResetAt) strikesSince = { createdAt: { gt: progress.strikesResetAt } };
 
         if (progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED') {
           const fullscreenExitCount = await prisma.violation.count({
@@ -341,6 +344,7 @@ export class ContestController {
                 userId,
                 roundId: round.id,
                 type: 'FULLSCREEN_EXIT',
+                ...strikesSince,
               },
             })
           : Promise.resolve(0),
@@ -350,6 +354,7 @@ export class ContestController {
                 userId,
                 roundId: round.id,
                 type: 'TAB_SWITCH',
+                ...strikesSince,
               },
             })
           : Promise.resolve(0),
@@ -531,6 +536,10 @@ export class ContestController {
           });
           return;
         }
+      }
+
+      if (req.user?.role !== 'ADMIN') {
+        await TimerService.assertDraftsOpen(question.roundId);
       }
 
       const validated = saveCodeSchema.parse(req.body);
@@ -771,6 +780,20 @@ export class ContestController {
       }
 
       if (req.user?.role !== 'ADMIN') {
+        const progress = await prisma.participantRoundProgress.findUnique({
+          where: { userId_roundId: { userId, roundId } },
+        });
+        if (progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED') {
+          res.status(409).json({
+            success: false,
+            code: 'ROUND_ALREADY_SUBMITTED',
+            message: 'This round has already been submitted and is locked.',
+          });
+          return;
+        }
+        // Too late to submit by hand; whatever was saved in time is graded automatically
+        await TimerService.assertRoundActive(roundId);
+
         const result = await ContestService.finalizeParticipantRound(
           userId,
           roundId,

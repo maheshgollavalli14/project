@@ -61,9 +61,16 @@ export const AdminQualification: React.FC = () => {
 
     setIsCalculating(true);
     try {
-      const res = await api.post('/api/admin/qualification/calculate', {
-        contestId: contest.id,
-        cutoffCount: Number(cutoffCount),
+      const calculate = (force: boolean) =>
+        api.post('/api/admin/qualification/calculate', {
+          contestId: contest.id,
+          cutoffCount: Number(cutoffCount),
+          force,
+        });
+      const res = await calculate(false).catch((err: any) => {
+        if (err.code !== 'GRADING_IN_PROGRESS') throw err;
+        if (window.confirm(`${err.message}\n\nCalculate anyway with the scores available now?`)) return calculate(true);
+        return { success: false, data: null };
       });
 
       if (res.success) {

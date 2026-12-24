@@ -79,11 +79,11 @@ export function loadExecutionQueueConfig(
 
   return {
     maxConcurrentExecutions,
-    maxQueueSize: parseClampedInt(env.MAX_QUEUE_SIZE, 250, 1, 2000),
+    maxQueueSize: parseClampedInt(env.MAX_QUEUE_SIZE, 500, 1, 2000),
     workerCount: parseClampedInt(env.WORKER_COUNT, maxConcurrentExecutions, 1, 64),
     executionTimeoutMs: parseClampedInt(env.EXECUTION_TIMEOUT_MS, 3000, 250, 30000),
     compileTimeoutMs: parseClampedInt(env.COMPILE_TIMEOUT_MS, 15000, 2000, 60000),
-    queueTimeoutMs: parseClampedInt(env.QUEUE_TIMEOUT_MS, 45000, 1000, 180000),
+    queueTimeoutMs: parseClampedInt(env.QUEUE_TIMEOUT_MS, 180000, 1000, 600000),
     maxMemoryMb,
     maxCpuLimit,
     maxPids: parseClampedInt(env.EXECUTION_MAX_PIDS, 64, 16, 256),

@@ -51,7 +51,7 @@ export const Rules: React.FC = () => {
           <ul className="space-y-2 text-xs sm:text-sm text-slate-300 list-disc list-inside leading-relaxed">
             <li>All round countdown timers are calculated authoritatively on the backend server (`endTime - currentServerTime`). Local computer clock adjustments will not affect round timing.</li>
             <li>When the official round time expires, the round status changes to `COMPLETED`, and any further submission attempts are strictly rejected.</li>
-            <li>The system periodically autosaves latest draft code to prevent data loss.</li>
+            <li>Your code is saved automatically as you type. When time runs out, saved work you have not submitted is graded for you.</li>
           </ul>
         </GlassCard>
 
@@ -63,9 +63,9 @@ export const Rules: React.FC = () => {
           </div>
           <ul className="space-y-2 text-xs sm:text-sm text-slate-300 list-disc list-inside leading-relaxed">
             <li>The contest interface monitors browser state: fullscreen exit, tab switching, and window blurring events are recorded in the server-side violation audit log.</li>
-            <li><strong>First Violation:</strong> On-screen warning modal requiring acknowledgement.</li>
-            <li><strong>Repeated Violations:</strong> Flagged for live administrator review. Severe or persistent violations may lead to score cancellation or immediate disqualification.</li>
-            <li>All code submissions are processed through automated similarity checkers to identify plagiarism.</li>
+            <li><strong>First and second violation:</strong> A warning, and 5 seconds to return to the contest screen.</li>
+            <li><strong>Third violation, or not returning within 5 seconds:</strong> Your saved work is submitted and the round is locked. If this happened by accident, call an organiser at once: they can unlock it while the round is running.</li>
+            <li>Organisers review submissions and the integrity log. Copied code leads to disqualification.</li>
           </ul>
         </GlassCard>
 
@@ -79,7 +79,7 @@ export const Rules: React.FC = () => {
             Leaderboard rankings are determined strictly by the following hierarchy:
           </p>
           <ol className="space-y-1.5 text-xs sm:text-sm text-slate-300 list-decimal list-inside font-mono">
-            <li><strong>Total Points:</strong> Sum of points accumulated across solved and partially-solved questions.</li>
+            <li><strong>Total Points:</strong> Sum of points across all rounds, including partially solved questions.</li>
             <li><strong>Total Solved Problems:</strong> Number of problems that achieved an `ACCEPTED` verdict on all test cases.</li>
             <li><strong>Penalty Seconds:</strong> Total elapsed seconds from round start to problem acceptance. Lower penalty seconds win the tie.</li>
           </ol>

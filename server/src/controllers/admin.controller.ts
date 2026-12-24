@@ -6,9 +6,17 @@ import { TimerService } from '../services/timer.service.js';
 import { RoundStatus } from '@prisma/client';
 import { logger } from '../utils/logger.js';
 import { z } from 'zod';
-import { getRound1Templates, getRound2Templates, getRound3Templates } from '../utils/roundTemplates.js';
-import { invalidateContestCache } from '../utils/cache.js';
+import { getRoundTemplates, questionCreateData, ROUND_CONFIGS } from '../utils/questionPack.js';
+import { FROZEN_KEY, LeaderboardFreezeService, SNAPSHOT_KEY } from '../services/leaderboardFreeze.service.js';
+import { RoundCloserService } from '../services/roundCloser.service.js';
+import { ScoringService } from '../services/scoring.service.js';
+import { FullscreenTimerService } from '../services/fullscreenTimer.service.js';
+import { disconnectUserSockets } from '../sockets/index.js';
+import { invalidateAuthUser, invalidateContestCache } from '../utils/cache.js';
 import { parseAllowedLanguages, parseHintsConfig } from '../utils/optimizationLanguages.js';
+
+/** Test cases above this size are shown as a note in the editor instead of megabytes of text */
+const LARGE_TEST_CHARS = 20_000;
 
 export class AdminController {
   /**
@@ -93,6 +101,15 @@ export class AdminController {
             _count: {
               select: { submissions: true, violations: true },
             },
+            roundProgress: {
+              select: {
+                roundId: true,
+                status: true,
+                lockedAt: true,
+                round: { select: { roundNumber: true, status: true } },
+              },
+              orderBy: { round: { roundNumber: 'asc' } },
+            },
           },
           skip,
           take: parseInt(limit as string),
@@ -104,7 +121,7 @@ export class AdminController {
       res.status(200).json({
         success: true,
         data: {
-          participants: users,
+          participants: users.map(({ passwordHash: _hidden, ...u }) => u),
           pagination: {
             total,
             page: parseInt(page as string),
@@ -118,6 +135,122 @@ export class AdminController {
     }
   }
 
+
+  /**
+   * Reopens a round for one participant after an unfair lock, and clears their warnings
+   */
+  static async unlockRound(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.params.id as string;
+      const roundId = req.params.roundId as string;
+
+      const progress = await prisma.participantRoundProgress.findUnique({
+        where: { userId_roundId: { userId, roundId } },
+        include: { round: true },
+      });
+      if (!progress || !['SUBMITTED', 'LOCKED'].includes(progress.status)) {
+        res.status(409).json({ success: false, code: 'NOT_LOCKED', message: 'This round is not locked for this participant.' });
+        return;
+      }
+      await TimerService.syncRoundStatuses({ force: true });
+      const round = await prisma.contestRound.findUnique({ where: { id: roundId } });
+      if (round?.status !== RoundStatus.ACTIVE) {
+        res.status(409).json({
+          success: false,
+          code: 'ROUND_CLOSED',
+          message: 'The round is not running. Extend its end time first, then unlock.',
+        });
+        return;
+      }
+
+      FullscreenTimerService.clearCountdown(userId, roundId);
+      const now = new Date();
+      // Optimization answers are one-shot. Drop the ones the system submitted, keep the participant's own.
+      const optimization = await prisma.submission.findMany({
+        where: { userId, roundId, question: { type: 'OPTIMIZATION' } },
+        select: { id: true, evaluationMetadata: true },
+      });
+      const autoIds = optimization.filter((s) => (s.evaluationMetadata as any)?.autoSubmitted).map((s) => s.id);
+
+      await prisma.$transaction([
+        prisma.submission.deleteMany({ where: { id: { in: autoIds } } }),
+        prisma.participantRoundProgress.update({
+          where: { userId_roundId: { userId, roundId } },
+          data: { status: 'IN_PROGRESS', submittedAt: null, lockedAt: null, strikesResetAt: now },
+        }),
+        prisma.auditLog.create({
+          data: {
+            actorId: req.user!.userId,
+            actorEmail: req.user!.email,
+            action: 'UNLOCK_ROUND',
+            entity: 'ParticipantRoundProgress',
+            entityId: progress.id,
+            metadata: JSON.stringify({ userId, roundId, removedAutoSubmissions: autoIds.length }),
+          },
+        }),
+      ]);
+      await ScoringService.updateRoundScore(progress.round.contestId, roundId, userId);
+
+      res.status(200).json({
+        success: true,
+        message: `Round ${progress.round.roundNumber} unlocked. Ask the participant to open the round again.`,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * Disqualifies a participant (signs them out, hides them from every ranking) or reinstates them
+   */
+  static async setDisqualified(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.params.id as string;
+      const { disqualified, reason } = z
+        .object({ disqualified: z.boolean(), reason: z.string().trim().max(500).optional() })
+        .parse(req.body);
+
+      const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+      if (!user || user.role === 'ADMIN') {
+        res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Participant not found.' });
+        return;
+      }
+
+      await prisma.$transaction([
+        prisma.user.update({ where: { id: userId }, data: { isActive: !disqualified } }),
+        ...(disqualified
+          ? [
+              prisma.userSession.updateMany({
+                where: { userId, isActive: true },
+                data: { isActive: false, revokedAt: new Date() },
+              }),
+            ]
+          : []),
+        prisma.auditLog.create({
+          data: {
+            actorId: req.user!.userId,
+            actorEmail: req.user!.email,
+            action: disqualified ? 'DISQUALIFY_PARTICIPANT' : 'REINSTATE_PARTICIPANT',
+            entity: 'User',
+            entityId: userId,
+            metadata: JSON.stringify({ reason: reason || null }),
+          },
+        }),
+      ]);
+      invalidateAuthUser(userId);
+      if (disqualified) {
+        FullscreenTimerService.clearAllUserCountdowns(userId);
+        await disconnectUserSockets(userId, { reason: 'DISQUALIFIED' });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: disqualified ? 'Participant disqualified.' : 'Participant reinstated. They can sign in again.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
 
   /**
    * Full questions list for admin (including hidden test cases & correct answers)
@@ -139,7 +272,21 @@ export class AdminController {
 
       res.status(200).json({
         success: true,
-        data: { questions },
+        data: {
+          questions: questions.map((q) => ({
+            ...q,
+            testCases: q.testCases.map((tc) =>
+              tc.input.length + tc.expectedOutput.length > LARGE_TEST_CHARS
+                ? {
+                    ...tc,
+                    isLarge: true,
+                    input: `[Large generated test: ${tc.input.length.toLocaleString('en-IN')} characters]`,
+                    expectedOutput: `[${tc.expectedOutput.length.toLocaleString('en-IN')} characters]`,
+                  }
+                : tc
+            ),
+          })),
+        },
       });
     } catch (err) {
       next(err);
@@ -309,13 +456,17 @@ export class AdminController {
 
       const updated = await prisma.$transaction(async (tx) => {
         if (Array.isArray(data.testCases)) {
+          // Large tests were shown as a note, so restore their real content by ID
+          const originals = new Map(
+            (await tx.testCase.findMany({ where: { questionId: id } })).map((tc) => [tc.id, tc])
+          );
           await tx.testCase.deleteMany({ where: { questionId: id } });
           const cleanCases = data.testCases
             .filter((tc: any) => tc && typeof tc.input === 'string' && typeof tc.expectedOutput === 'string')
             .map((tc: any) => ({
               questionId: id,
-              input: tc.input,
-              expectedOutput: tc.expectedOutput,
+              input: tc.isLarge ? originals.get(tc.id)?.input ?? tc.input : tc.input,
+              expectedOutput: tc.isLarge ? originals.get(tc.id)?.expectedOutput ?? tc.expectedOutput : tc.expectedOutput,
               isPublic: tc.isPublic ?? true,
               weight: Number(tc.weight) || 1,
               inputSize: tc.inputSize != null && tc.inputSize !== '' ? Number(tc.inputSize) : null,
@@ -391,82 +542,14 @@ export class AdminController {
         });
       }
 
-      let templates: any[] = [];
-      if (num === 1) {
-        templates = getRound1Templates();
-        await prisma.contestRound.update({
-          where: { id: round.id },
-          data: {
-            title: 'Round 1: Jumbled Code & Debugging Arena',
-            description:
-              'Identify logic bugs, restore scrambled algorithmic blocks, and satisfy strict edge constraints.',
-            type: 'DEBUGGING_JUMBLED',
-          },
-        });
-      } else if (num === 2) {
-        templates = getRound2Templates();
-        await prisma.contestRound.update({
-          where: { id: round.id },
-          data: {
-            title: 'Round 2: Algorithmic Optimization Arena',
-            description:
-              'Refactor working but inefficient starter programs to achieve target time and space efficiency across enabled languages.',
-            type: 'OPTIMIZATION',
-          },
-        });
-      } else if (num === 3) {
-        templates = getRound3Templates();
-      }
+      const { title, description, type } = ROUND_CONFIGS[num - 1];
+      await prisma.contestRound.update({ where: { id: round.id }, data: { title, description, type } });
 
-      let createdCount = 0;
-      for (let i = 0; i < templates.length; i++) {
-        const t = templates[i];
-        await prisma.question.create({
-          data: {
-            roundId: round.id,
-            orderNumber: i + 1,
-            title: t.title,
-            description: t.description,
-            type: t.type,
-            difficulty: t.difficulty || 'MEDIUM',
-            points: t.points || 10,
-            timeLimitMs: t.timeLimitMs || 2000,
-            memoryLimitMb: t.memoryLimitMb || 128,
-            initialCode: t.initialCode || null,
-            expectedOutput: t.expectedOutput || null,
-            constraints: t.constraints || null,
-            inputFormat: t.inputFormat || null,
-            outputFormat: t.outputFormat || null,
-            initialTimeComplexity: t.initialTimeComplexity || null,
-            targetTimeComplexity: t.targetTimeComplexity || null,
-            initialSpaceComplexity: t.initialSpaceComplexity || null,
-            targetSpaceComplexity: t.targetSpaceComplexity || null,
-            ...(t.starterCodes ? { starterCodes: t.starterCodes } : {}),
-            ...(t.hints ? { hints: t.hints } : {}),
-            ...(t.optimizationConfig ? { optimizationConfig: t.optimizationConfig } : {}),
-            allowedLanguages: t.allowedLanguages || 'python,java,cpp',
-            options: t.options && t.options.length > 0 ? {
-              create: t.options.map((opt: any, idx: number) => ({
-                text: opt.text,
-                isCorrect: Boolean(opt.isCorrect),
-                orderNumber: opt.orderNumber || idx + 1,
-                explanation: opt.explanation || null,
-              })),
-            } : undefined,
-            testCases: t.testCases && t.testCases.length > 0 ? {
-              create: t.testCases.map((tc: any) => ({
-                input: tc.input,
-                expectedOutput: tc.expectedOutput,
-                isPublic: tc.isPublic ?? true,
-                weight: tc.weight ?? 1,
-                inputSize: tc.inputSize ?? null,
-                isPerformance: Boolean(tc.isPerformance),
-              })),
-            } : undefined,
-          },
-        });
-        createdCount++;
+      const templates = getRoundTemplates(num);
+      for (const [i, t] of templates.entries()) {
+        await prisma.question.create({ data: questionCreateData(t, round.id, i + 1) });
       }
+      const createdCount = templates.length;
 
       await prisma.auditLog.create({
         data: {
@@ -571,6 +654,7 @@ export class AdminController {
       });
 
       invalidateContestCache();
+      TimerService.announceRoundEnded(round);
 
       res.status(200).json({
         success: true,
@@ -749,8 +833,22 @@ export class AdminController {
    */
   static async calculateQualification(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const { contestId, cutoffCount } = req.body;
-      const count = cutoffCount || 20;
+      const { contestId, cutoffCount, force } = req.body;
+      const count = Number(cutoffCount) || 20;
+
+      const rounds = await prisma.contestRound.findMany({
+        where: { contestId, roundNumber: { in: [1, 2] } },
+        select: { id: true },
+      });
+      const ungraded = await RoundCloserService.countUngraded(rounds.map((r) => r.id));
+      if (ungraded > 0 && !force) {
+        res.status(409).json({
+          success: false,
+          code: 'GRADING_IN_PROGRESS',
+          message: `${ungraded} answer(s) from Rounds 1 and 2 are still being graded. Wait a little and try again.`,
+        });
+        return;
+      }
 
       const result = await QualificationService.calculateQualification(
         contestId,
@@ -846,7 +944,7 @@ export class AdminController {
    */
   static async getSettings(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const settings = await prisma.contestSetting.findMany();
+      const settings = await prisma.contestSetting.findMany({ where: { key: { not: SNAPSHOT_KEY } } });
       res.status(200).json({
         success: true,
         data: { settings },
@@ -860,7 +958,22 @@ export class AdminController {
     try {
       const { settings } = req.body; // Array of { key, value }
 
+      const freeze = settings.find((item: any) => item.key === FROZEN_KEY);
+      if (freeze) {
+        const wasFrozen = await LeaderboardFreezeService.isFrozen();
+        if (freeze.value === 'true' && !wasFrozen) {
+          const contest = await prisma.contest.findFirst({
+            where: { status: { in: ['ACTIVE', 'COMPLETED', 'UPCOMING'] } },
+            select: { id: true },
+          });
+          if (contest) await LeaderboardFreezeService.capture(contest.id);
+        } else if (freeze.value !== 'true') {
+          await LeaderboardFreezeService.clear();
+        }
+      }
+
       for (const item of settings) {
+        if (item.key === SNAPSHOT_KEY) continue;
         await prisma.contestSetting.upsert({
           where: { key: item.key },
           update: { value: item.value },

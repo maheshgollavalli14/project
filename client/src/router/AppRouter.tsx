@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { RootLayout } from '../layouts/RootLayout.js';
 import { AdminLayout } from '../layouts/AdminLayout.js';
@@ -17,9 +17,6 @@ import { Register } from '../pages/Register.js';
 // Protected Participant Pages
 import { Dashboard } from '../pages/Dashboard.js';
 import { Submissions } from '../pages/Submissions.js';
-import { Round1 } from '../pages/contest/Round1.js';
-import { Round2 } from '../pages/contest/Round2.js';
-import { Round3 } from '../pages/contest/Round3.js';
 
 // Admin Pages
 import { AdminDashboard } from '../pages/admin/AdminDashboard.js';
@@ -30,9 +27,15 @@ import { AdminQualification } from '../pages/admin/AdminQualification.js';
 import { AdminViolations } from '../pages/admin/AdminViolations.js';
 import { AdminSettings } from '../pages/admin/AdminSettings.js';
 
+// Loaded on demand: these pages carry the code editor
+const Round1 = lazy(() => import('../pages/contest/Round1.js').then((m) => ({ default: m.Round1 })));
+const Round2 = lazy(() => import('../pages/contest/Round2.js').then((m) => ({ default: m.Round2 })));
+const Round3 = lazy(() => import('../pages/contest/Round3.js').then((m) => ({ default: m.Round3 })));
+
 export const AppRouter: React.FC = () => {
   return (
     <BrowserRouter>
+      <Suspense fallback={<div className="p-12 text-center text-sm text-slate-400">Loading the arena...</div>}>
       <Routes>
         {/* Public & Participant Shell with Navbar and Footer */}
         <Route element={<RootLayout />}>
@@ -82,6 +85,7 @@ export const AppRouter: React.FC = () => {
         {/* Catch-all Redirect */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 };

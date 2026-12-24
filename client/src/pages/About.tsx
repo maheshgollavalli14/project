@@ -17,7 +17,7 @@ export const About: React.FC = () => {
           About CODEBREAK
         </h1>
         <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
-          The premier collegiate competitive programming arena designed to test speed, algorithmic precision, code comprehension, and real-time collaboration.
+          The premier collegiate competitive programming arena designed to test speed, algorithmic precision and code comprehension.
         </p>
       </div>
 

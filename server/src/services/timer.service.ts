@@ -3,6 +3,7 @@ import { RoundStatus } from '@prisma/client';
 import { logger } from '../utils/logger.js';
 import { Server } from 'socket.io';
 import { invalidateContestCache } from '../utils/cache.js';
+import { DRAFT_GRACE_MS, RoundCloserService } from './roundCloser.service.js';
 
 interface RoundSyncSnapshot {
   id: string;
@@ -32,6 +33,10 @@ export class TimerService {
       } catch (err: any) {
         logger.error('Error during timer tick', 'TimerService', { error: err.message });
       }
+      // Not awaited: grading everyone's saved work can take minutes and must not hold up the clock
+      RoundCloserService.sweep().catch((err) =>
+        logger.error('Error while closing a round', 'TimerService', { error: err.message })
+      );
     }, 5000);
   }
 
@@ -224,6 +229,37 @@ export class TimerService {
           status: RoundStatus.ACTIVE,
         });
       }
+    }
+  }
+
+  /** Tells every open browser that an organiser ended the round before its scheduled time */
+  static announceRoundEnded(round: { id: string; contestId: string; roundNumber: number }) {
+    this.ioInstance?.to(`contest:${round.contestId}`).emit('contest:round-ended', {
+      roundId: round.id,
+      roundNumber: round.roundNumber,
+      status: RoundStatus.COMPLETED,
+      message: `Round ${round.roundNumber} has concluded. Submissions are now locked.`,
+    });
+  }
+
+  /**
+   * Drafts may still arrive for a few seconds after the end (the browser's last autosave), then the
+   * round is sealed. Uses the cached schedule because autosave runs constantly.
+   */
+  static async assertDraftsOpen(roundId: string) {
+    await this.syncRoundStatuses();
+    const round = this.cachedRounds.find((r) => r.id === roundId);
+    if (!round) return;
+    const now = Date.now();
+    const ended = round.endTime
+      ? now > new Date(round.endTime).getTime() + DRAFT_GRACE_MS
+      : round.status === RoundStatus.COMPLETED;
+    const notStarted = Boolean(round.startTime && now < new Date(round.startTime).getTime());
+    if (ended || notStarted) {
+      const error: any = new Error(ended ? 'This round has ended. Your last saved work is being graded.' : 'This round has not started yet.');
+      error.statusCode = 403;
+      error.code = 'ROUND_CLOSED';
+      throw error;
     }
   }
 
