@@ -14,6 +14,7 @@ import { Terminal, Maximize2, CheckCircle2, Play, Send, ShieldAlert, Clock, Arro
 import { Link, useNavigate } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import { FinalSubmitModal } from '../../components/FinalSubmitModal.js';
+import { TestResultsPanel } from '../../components/TestResultsPanel.js';
 
 export const Round3: React.FC = () => {
   const navigate = useNavigate();
@@ -504,39 +505,9 @@ export const Round3: React.FC = () => {
 
           {/* Console Output Drawer */}
           {consoleOutput && (
-            <div className="h-44 bg-[#0a0c20] border-t border-purple-500/20 p-4 overflow-y-auto text-xs font-mono space-y-2">
+            <div className="max-h-72 bg-[#0a0c20] border-t border-purple-500/20 p-4 overflow-y-auto text-xs font-mono space-y-2">
               {consoleOutput.isRun ? (
-                <>
-                  <div className="flex items-center justify-between pb-2 border-b border-purple-500/15">
-                    <span className="font-bold text-white uppercase text-[10px]">
-                      Run Output (Sample Tests)
-                    </span>
-                    {consoleOutput.totalTests !== undefined && consoleOutput.totalTests > 0 && (
-                      <span className="font-mono text-purple-300 font-bold">
-                        Sample Tests: {consoleOutput.passedTests ?? 0}/{consoleOutput.totalTests} passed
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Sample test results */}
-                  {consoleOutput.testResults?.map((t: any, i: number) => (
-                    <div key={i} className="flex items-center justify-between text-slate-300">
-                      <span>Sample Test #{i + 1}: {t.passed ? 'PASSED' : 'FAILED'}</span>
-                      <span>{t.runtimeMs}ms</span>
-                    </div>
-                  ))}
-
-                  {consoleOutput.errorOutput && (
-                    <div className="text-rose-400 font-mono text-[11px] bg-rose-950/40 p-2 rounded">
-                      {consoleOutput.errorOutput}
-                    </div>
-                  )}
-                  {consoleOutput.error && (
-                    <div className="text-rose-400 font-mono text-[11px] bg-rose-950/40 p-2 rounded">
-                      {consoleOutput.error}
-                    </div>
-                  )}
-                </>
+                <TestResultsPanel results={consoleOutput} title="Run Output (Sample Tests)" />
               ) : (
                 <div className="space-y-2">
                   {consoleOutput.submitted && (

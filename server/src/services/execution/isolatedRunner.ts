@@ -794,7 +794,7 @@ export class IsolatedRunner {
           return;
         }
 
-        // Compare outputs (normalize lines and spaces)
+        // Compare outputs using existing judging rules (normalize CRLF and line-trim)
         const normalize = (str: string) =>
           str.replace(/\r\n/g, '\n').trim().split('\n').map((l) => l.trim()).join('\n');
 
@@ -802,13 +802,18 @@ export class IsolatedRunner {
         const normalizedExpected = normalize(tc.expectedOutput);
         const passed = normalizedActual === normalizedExpected;
 
+        // Preserve original multiline output, blank lines, and indentation for display
+        // (strip only a single standard trailing newline emitted by println/print)
+        const rawActualDisplay = stdout.replace(/\r\n/g, '\n').replace(/\n$/, '');
+        const rawExpectedDisplay = tc.expectedOutput.replace(/\r\n/g, '\n').replace(/\n$/, '');
+
         resolve({
           testCaseId: tc.id,
           isPublic: tc.isPublic,
           passed,
           input: tc.isPublic ? tc.input : undefined,
-          expectedOutput: tc.isPublic ? tc.expectedOutput : undefined,
-          actualOutput: tc.isPublic ? normalizedActual : undefined,
+          expectedOutput: tc.isPublic ? rawExpectedDisplay : undefined,
+          actualOutput: tc.isPublic ? rawActualDisplay : undefined,
           runtimeMs: elapsedMs,
           memoryKb: peakMemoryKb,
           status: passed ? 'ACCEPTED' : 'WRONG_ANSWER',

@@ -15,6 +15,7 @@ import { Bug, Puzzle, Play, Send, CheckCircle2, XCircle, ArrowLeft, ArrowRight, 
 import { Link, useNavigate } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import { FinalSubmitModal } from '../../components/FinalSubmitModal.js';
+import { TestResultsPanel } from '../../components/TestResultsPanel.js';
 
 export const Round1: React.FC = () => {
   const navigate = useNavigate();
@@ -465,33 +466,7 @@ export const Round1: React.FC = () => {
                     )}
                   </div>
 
-                  {runResults.testResults?.map((t: any, i: number) => (
-                    <div
-                      key={i}
-                      className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${
-                        t.passed
-                          ? 'bg-emerald-950/25 border-emerald-500/30 text-emerald-300'
-                          : 'bg-rose-950/25 border-rose-500/30 text-rose-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold">Sample Case #{i + 1}</span>
-                        <span>
-                          {t.status === 'COMPILATION_ERROR'
-                            ? 'Compilation Error'
-                            : `Execution Time: ${t.runtimeMs}ms`}
-                        </span>
-                      </div>
-                      {t.input && <div>Input: {t.input}</div>}
-                      {t.actualOutput && <div>Output: {t.actualOutput}</div>}
-                    </div>
-                  ))}
-
-                  {runResults.error && (
-                    <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-300 text-xs font-mono">
-                      {runResults.error}
-                    </div>
-                  )}
+                  <TestResultsPanel results={runResults} hideHeader />
                 </div>
               )}
 

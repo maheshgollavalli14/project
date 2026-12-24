@@ -10,6 +10,7 @@ import { CodeEditor } from '../../components/CodeEditor.js';
 import { AntiCheatGuard } from '../../components/AntiCheatGuard.js';
 import { GradientButton } from '../../components/ui/GradientButton.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { TestResultsPanel } from '../../components/TestResultsPanel.js';
 import {
   Bookmark,
   Save,
@@ -901,42 +902,8 @@ export const Round2: React.FC = () => {
 
               {/* Public Sample Test Results Drawer */}
               {runResults && (
-                <GlassCard className="p-4 space-y-3 border border-purple-500/25">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-bold uppercase tracking-wider text-purple-300">
-                      Public Sample Test Output
-                    </span>
-                    {typeof runResults.passedTests === 'number' && typeof runResults.totalTests === 'number' && (
-                      <span className="text-xs font-mono text-slate-300">
-                        {runResults.passedTests} / {runResults.totalTests} Public Cases Passed
-                      </span>
-                    )}
-                  </div>
-
-                  {runResults.testResults?.map((t: any, i: number) => (
-                    <div
-                      key={i}
-                      className={`p-3 rounded-xl border text-xs font-mono space-y-1 ${
-                        t.passed
-                          ? 'bg-emerald-950/25 border-emerald-500/30 text-emerald-300'
-                          : 'bg-rose-950/25 border-rose-500/30 text-rose-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold">Sample Case #{i + 1} ({t.passed ? 'Matched' : t.status || 'Mismatch'})</span>
-                        <span>{t.runtimeMs} ms</span>
-                      </div>
-                      {t.input !== undefined && <div className="text-slate-300">Input: {t.input}</div>}
-                      {t.actualOutput !== undefined && <div>Output: {t.actualOutput || '(empty)'}</div>}
-                      {t.errorMessage && <div className="text-rose-300">Error: {t.errorMessage}</div>}
-                    </div>
-                  ))}
-
-                  {(runResults.compilerError || runResults.error) && (
-                    <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-300 text-xs font-mono whitespace-pre-wrap">
-                      {runResults.compilerError || runResults.error}
-                    </div>
-                  )}
+                <GlassCard className="p-4 border border-purple-500/25">
+                  <TestResultsPanel results={runResults} title="Public Sample Test Results" />
                 </GlassCard>
               )}
             </>
