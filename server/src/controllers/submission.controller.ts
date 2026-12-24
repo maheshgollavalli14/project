@@ -6,7 +6,10 @@ import { IsolatedRunner } from '../services/execution/isolatedRunner.js';
 import { executionQueueService } from '../services/execution/executionQueue.service.js';
 import { ScoringService } from '../services/scoring.service.js';
 import { QualificationService } from '../services/qualification.service.js';
-import { OptimizationEvaluatorService } from '../services/optimizationEvaluator.service.js';
+import {
+  OptimizationEvaluatorService,
+  OptimizationStatus,
+} from '../services/optimizationEvaluator.service.js';
 import { normalizeLanguage, parseAllowedLanguages } from '../utils/optimizationLanguages.js';
 import { contestMetaCache, getContestCacheTtlMs } from '../utils/cache.js';
 import { z } from 'zod';
@@ -62,7 +65,7 @@ export class SubmissionController {
         where: { id: questionId },
         include: {
           round: true,
-          testCases: { where: { isPublic: true } },
+          testCases: true,
         },
       });
 
@@ -70,6 +73,11 @@ export class SubmissionController {
         res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });
         return;
       }
+
+      const effectiveTestCases =
+        question.type === 'OPTIMIZATION'
+          ? question.testCases
+          : (question.testCases || []).filter((tc: any) => tc.isPublic);
 
       if (req.user?.role !== 'ADMIN') {
         const [progress, existingOptSub] = await Promise.all([
@@ -143,14 +151,44 @@ export class SubmissionController {
           mode: 'RUN',
           language: execLanguage,
           code: validated.code,
-          testCases: question.testCases,
+          testCases: effectiveTestCases,
           timeLimitMs: question.timeLimitMs,
           memoryLimitMb: question.memoryLimitMb,
         },
-        async (_rec, _payload, result) => ({
-          ...result,
-          testResults: result.testResults.filter((t) => t.isPublic),
-        })
+        async (_rec, _payload, result) => {
+          const publicTests = result.testResults.filter((t) => t.isPublic);
+          if (question.type !== 'OPTIMIZATION') {
+            return {
+              ...result,
+              testResults: publicTests,
+            };
+          }
+          const inputSizes = new Map<string, number | null>(
+            (question.testCases || []).map((tc: any) => [tc.id, tc.inputSize ?? null])
+          );
+          const evaluated = OptimizationEvaluatorService.evaluate({
+            execution: result,
+            testCases: question.testCases,
+            inputSizes,
+            language: execLanguage,
+            maxPoints: question.points,
+            timeLimitMs: question.timeLimitMs,
+            memoryLimitMb: question.memoryLimitMb,
+            totalHintPenalty: 0,
+            unlockedHintsCount: 0,
+            optimizationConfig: question.optimizationConfig,
+            initialTimeComplexity: question.initialTimeComplexity,
+            targetTimeComplexity: question.targetTimeComplexity,
+          });
+          return {
+            ...result,
+            overallStatus: evaluated.optimizationSatisfied ? result.overallStatus : evaluated.status,
+            optimizationStatus: evaluated.optimizationStatus,
+            optimizationSatisfied: evaluated.optimizationSatisfied,
+            optimizationMessage: evaluated.optimizationMessage,
+            testResults: publicTests,
+          };
+        }
       );
 
       res.status(202).json({
@@ -419,9 +457,7 @@ export class SubmissionController {
         where: { id: questionId },
         include: {
           round: true,
-          testCases: {
-            where: { isPublic: true },
-          },
+          testCases: true,
         },
       });
 
@@ -429,6 +465,12 @@ export class SubmissionController {
         res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });
         return;
       }
+
+      // Preserve public-only sample runs for Round 1 & Round 3; OPTIMIZATION requires hidden performance benchmarks server-side
+      const effectiveTestCases =
+        question.type === 'OPTIMIZATION'
+          ? question.testCases
+          : (question.testCases || []).filter((tc: any) => tc.isPublic);
 
       // Assert round is currently active
       if (req.user?.role !== 'ADMIN') {
@@ -508,10 +550,49 @@ export class SubmissionController {
       const results = await IsolatedRunner.executeCode(
         execLanguage,
         validated.code,
-        question.testCases,
+        effectiveTestCases,
         question.timeLimitMs,
         question.memoryLimitMb
       );
+
+      if (question.type === 'OPTIMIZATION') {
+        const inputSizes = new Map<string, number | null>(
+          (question.testCases || []).map((tc: any) => [tc.id, tc.inputSize ?? null])
+        );
+        const evaluated = OptimizationEvaluatorService.evaluate({
+          execution: results,
+          testCases: question.testCases,
+          inputSizes,
+          language: execLanguage,
+          maxPoints: question.points,
+          timeLimitMs: question.timeLimitMs,
+          memoryLimitMb: question.memoryLimitMb,
+          totalHintPenalty: 0,
+          unlockedHintsCount: 0,
+          optimizationConfig: question.optimizationConfig,
+          initialTimeComplexity: question.initialTimeComplexity,
+          targetTimeComplexity: question.targetTimeComplexity,
+        });
+
+        const publicTestResults = results.testResults.filter((t) => t.isPublic);
+        const publicPassed = publicTestResults.filter((t) => t.passed).length;
+        const optPayload: Record<string, any> = {
+          ...results,
+          overallStatus: evaluated.optimizationSatisfied ? results.overallStatus : evaluated.status,
+          passedTests: publicPassed,
+          totalTests: publicTestResults.length,
+          testResults: publicTestResults,
+          optimizationStatus: evaluated.optimizationStatus as OptimizationStatus,
+          optimizationSatisfied: evaluated.optimizationSatisfied,
+          optimizationMessage: evaluated.optimizationMessage,
+        };
+
+        res.status(200).json({
+          success: true,
+          data: optPayload,
+        });
+        return;
+      }
 
       res.status(200).json({
         success: true,

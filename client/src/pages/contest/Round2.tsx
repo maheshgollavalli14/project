@@ -81,6 +81,8 @@ export const Round2: React.FC = () => {
   const [languageByQuestion, setLanguageByQuestion] = useState<Record<string, string>>({});
   const [markedByQuestion, setMarkedByQuestion] = useState<Record<string, boolean>>({});
   const [showInitialCodeRef, setShowInitialCodeRef] = useState(false);
+  const [hintsPanelOpen, setHintsPanelOpen] = useState(false);
+  const [collapsedUnlockedHints, setCollapsedUnlockedHints] = useState<Record<string, boolean>>({});
 
   const [isSaving, setIsSaving] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
@@ -299,6 +301,7 @@ export const Round2: React.FC = () => {
     setRunResults(null);
     setSubmissionFeedback(null);
     setShowInitialCodeRef(false);
+    setHintsPanelOpen(false);
   };
 
   const handleSaveState = async () => {
@@ -723,62 +726,97 @@ export const Round2: React.FC = () => {
                 </div>
               )}
 
-              {/* Sequential Hints Panel */}
+              {/* Collapsible Optimization Hints Panel (Independent Unlock, Hidden Until Clicked) */}
               {hintsList.length > 0 && (
-                <div className="p-3.5 rounded-2xl bg-[#0d0f24] border border-amber-500/25 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                <div className="rounded-2xl bg-[#0d0f24] border border-amber-500/25 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setHintsPanelOpen((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs hover:bg-amber-950/20 transition-colors cursor-pointer"
+                  >
+                    <span className="font-bold text-amber-300 flex items-center gap-1.5">
                       <Lightbulb className="w-4 h-4" />
                       Optimization Hints
                     </span>
-                    <span className="text-[11px] font-mono text-amber-400">
-                      Penalty Used: -{currentQ.totalHintPenalty ?? 0} pts
-                    </span>
-                  </div>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[11px] font-mono text-amber-400">
+                        Penalty Used: {currentQ.totalHintPenalty ?? 0} pts
+                      </span>
+                      {hintsPanelOpen ? (
+                        <ChevronUp className="w-4 h-4 text-amber-300" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-amber-300" />
+                      )}
+                    </div>
+                  </button>
 
-                  <div className="space-y-2">
-                    {hintsList.map((hint, idx) => {
-                      const prevUnlocked = idx === 0 || hintsList[idx - 1]?.unlocked;
-                      const canUnlock = !hint.unlocked && prevUnlocked && !isQuestionLocked;
-                      return (
-                        <div
-                          key={hint.order}
-                          className={`p-2.5 rounded-xl border text-xs ${
-                            hint.unlocked
-                              ? 'bg-amber-950/20 border-amber-500/30 text-amber-100'
-                              : 'bg-[#12142f] border-purple-500/15 text-slate-400'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono font-bold text-amber-300">
-                              Hint {hint.order} (-{hint.penalty} pts)
-                            </span>
-                            {hint.unlocked ? (
-                              <span className="text-[10px] font-mono uppercase text-emerald-400 font-bold">
-                                Unlocked
-                              </span>
-                            ) : (
+                  {hintsPanelOpen && (
+                    <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-amber-500/15">
+                      {hintsList.map((hint) => {
+                        const hintKey = `${currentQ.id}:${hint.order}`;
+                        const isUnlockedCollapsed = Boolean(collapsedUnlockedHints[hintKey]);
+                        const canUnlock = !hint.unlocked && !isQuestionLocked;
+
+                        if (hint.unlocked) {
+                          return (
+                            <div
+                              key={hint.order}
+                              className="rounded-xl border text-xs bg-amber-950/20 border-amber-500/30 text-amber-100"
+                            >
                               <button
                                 type="button"
-                                disabled={!canUnlock || unlockingHintOrder !== null}
-                                onClick={() => handleUnlockHint(hint.order)}
-                                className="px-2.5 py-1 rounded-lg bg-amber-600/25 hover:bg-amber-600/40 text-amber-200 border border-amber-500/40 text-[11px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                onClick={() =>
+                                  setCollapsedUnlockedHints((prev) => ({
+                                    ...prev,
+                                    [hintKey]: !prev[hintKey],
+                                  }))
+                                }
+                                className="w-full p-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
                               >
-                                {unlockingHintOrder === hint.order
-                                  ? 'Unlocking...'
-                                  : prevUnlocked
-                                  ? `Unlock (-${hint.penalty} pts)`
-                                  : `Unlock Hint ${hint.order - 1} First`}
+                                <span className="font-mono font-bold text-amber-300">
+                                  Hint {hint.order} (-{hint.penalty} pts) – UNLOCKED
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] font-mono uppercase text-emerald-400 font-bold">
+                                    {isUnlockedCollapsed ? 'Show' : 'Hide'}
+                                  </span>
+                                  {isUnlockedCollapsed ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-amber-300" />
+                                  ) : (
+                                    <ChevronUp className="w-3.5 h-3.5 text-amber-300" />
+                                  )}
+                                </div>
                               </button>
-                            )}
-                          </div>
-                          {hint.unlocked && hint.text && (
-                            <p className="mt-1.5 text-slate-200 leading-relaxed">{hint.text}</p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
+                              {!isUnlockedCollapsed && hint.text && (
+                                <p className="px-2.5 pb-2.5 pt-1 border-t border-amber-500/15 text-slate-200 leading-relaxed">
+                                  {hint.text}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <button
+                            key={hint.order}
+                            type="button"
+                            disabled={!canUnlock || unlockingHintOrder !== null}
+                            onClick={() => handleUnlockHint(hint.order)}
+                            className="w-full p-2.5 rounded-xl border text-xs bg-[#12142f] border-purple-500/15 hover:border-amber-500/40 text-slate-300 flex items-center justify-between gap-2 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                          >
+                            <span className="font-mono font-bold text-amber-300">
+                              [ Hint {hint.order} (-{hint.penalty} pts) ]
+                            </span>
+                            <span className="text-[11px] font-mono text-amber-200">
+                              {unlockingHintOrder === hint.order
+                                ? 'Unlocking...'
+                                : '🔒 Click to reveal'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -902,7 +940,21 @@ export const Round2: React.FC = () => {
 
               {/* Public Sample Test Results Drawer */}
               {runResults && (
-                <GlassCard className="p-4 border border-purple-500/25">
+                <GlassCard className="p-4 space-y-3 border border-purple-500/25">
+                  {runResults.optimizationMessage && (
+                    <div
+                      data-testid="optimization-status-banner"
+                      className={`p-3 rounded-xl border text-xs font-mono font-semibold ${
+                        runResults.optimizationStatus === 'OPTIMIZATION_SUCCESSFUL'
+                          ? 'bg-emerald-950/35 border-emerald-500/45 text-emerald-200'
+                          : runResults.optimizationStatus === 'OPTIMIZATION_NOT_SATISFIED'
+                          ? 'bg-amber-950/40 border-amber-500/45 text-amber-200'
+                          : 'bg-rose-950/35 border-rose-500/45 text-rose-200'
+                      }`}
+                    >
+                      {runResults.optimizationMessage}
+                    </div>
+                  )}
                   <TestResultsPanel results={runResults} title="Public Sample Test Results" />
                 </GlassCard>
               )}

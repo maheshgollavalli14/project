@@ -73,7 +73,7 @@ describe('CODEBREAK LeetCode-Style Expected Output & Multiline Result Formatting
                 testCases: {
                   create: [
                     { input: '5 4', expectedOutput: '5\n4', isPublic: true, weight: 5 },
-                    { input: '99 88', expectedOutput: 'SECRET_99\nSECRET_88', isPublic: false, weight: 5 },
+                    { input: 'SECRET_99 SECRET_88', expectedOutput: 'SECRET_99\nSECRET_88', isPublic: false, weight: 5 },
                   ],
                 },
               },

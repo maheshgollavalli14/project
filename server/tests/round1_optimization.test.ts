@@ -506,36 +506,30 @@ describe('CODEBREAK Round 2 Multi-Language Optimization Suite', () => {
     }, 30000);
   });
 
-  describe('D. Sequential Hints, Fair Evaluation Calibration, Submission Locking & Auto-Submit', () => {
-    it('Enforces sequential hint unlocking (1 -> 2 -> 3), no double-charge, and persistence across refresh', async () => {
-      // Trying hint 2 before hint 1 must fail
-      const skipRes = await request(app)
+  describe('D. Independent Hints, Fair Evaluation Calibration, Submission Locking & Auto-Submit', () => {
+    it('Supports independent hint unlocking, no double-charge, hidden text before unlock, and persistence across refresh', async () => {
+      // Unlocking Hint 2 directly (without Hint 1) works independently and does NOT unlock Hint 1 or Hint 3 (penalty 4)
+      const h2 = await request(app)
         .post(`/api/questions/${qAllLangsId}/hints/2/unlock`)
         .set('Authorization', `Bearer ${p1Token}`);
-      expect(skipRes.status).toBe(400);
-      expect(skipRes.body.code).toBe('HINT_SEQUENCE_REQUIRED');
+      expect(h2.status).toBe(200);
+      expect(h2.body.data.hint.text).toBe('Use 64-bit integer sums to avoid overflow.');
+      expect(h2.body.data.totalHintPenalty).toBe(4);
 
-      // Unlock Hint 1 (penalty 2)
+      // Re-requesting Hint 2 is idempotent and does NOT double-charge
+      const h2Again = await request(app)
+        .post(`/api/questions/${qAllLangsId}/hints/2/unlock`)
+        .set('Authorization', `Bearer ${p1Token}`);
+      expect(h2Again.status).toBe(200);
+      expect(h2Again.body.data.totalHintPenalty).toBe(4);
+
+      // Unlock Hint 1 independently (penalty 2 => total 6)
       const h1 = await request(app)
         .post(`/api/questions/${qAllLangsId}/hints/1/unlock`)
         .set('Authorization', `Bearer ${p1Token}`);
       expect(h1.status).toBe(200);
       expect(h1.body.data.hint.text).toBe('Accumulate values in a single pass.');
-      expect(h1.body.data.totalHintPenalty).toBe(2);
-
-      // Re-requesting Hint 1 is idempotent and does NOT double-charge
-      const h1Again = await request(app)
-        .post(`/api/questions/${qAllLangsId}/hints/1/unlock`)
-        .set('Authorization', `Bearer ${p1Token}`);
-      expect(h1Again.status).toBe(200);
-      expect(h1Again.body.data.totalHintPenalty).toBe(2);
-
-      // Unlock Hint 2 (penalty 4 => total 6)
-      const h2 = await request(app)
-        .post(`/api/questions/${qAllLangsId}/hints/2/unlock`)
-        .set('Authorization', `Bearer ${p1Token}`);
-      expect(h2.status).toBe(200);
-      expect(h2.body.data.totalHintPenalty).toBe(6);
+      expect(h1.body.data.totalHintPenalty).toBe(6);
 
       // Switching language and refreshing round keeps unlocked hints and penalty intact
       await request(app)

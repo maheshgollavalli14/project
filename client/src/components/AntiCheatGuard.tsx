@@ -184,17 +184,20 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
   }, [stopCountdownInterval, triggerTimeoutLock]);
 
   const startReturnCountdown = useCallback(
-    (deadlineMs?: number, kind: TimedViolationKind = 'FULLSCREEN_EXIT') => {
+    (deadlineMs?: number, kind: TimedViolationKind = 'FULLSCREEN_EXIT', serverRemainingSec?: number) => {
       if (isAutoSubmittedRef.current || isTimeoutRef.current) return;
 
       const defaultSec = TIMED_WARNING_SECONDS[kind];
       const now = Date.now();
+      // Anchor to serverRemainingSec when provided to prevent client/server clock skew from freezing the timer at 5
       const incomingDeadline =
-        typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)
-          ? deadlineMs
+        typeof serverRemainingSec === 'number' && Number.isFinite(serverRemainingSec)
+          ? now + Math.min(defaultSec, Math.max(0, serverRemainingSec)) * 1000
+          : typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)
+          ? Math.min(deadlineMs, now + defaultSec * 1000)
           : now + defaultSec * 1000;
 
-      // Prevent duplicate timers or extending an already active server-authoritative deadline for the same kind
+      // Prevent duplicate timers or extending an already active deadline for the same kind
       let targetDeadline = incomingDeadline;
       if (
         activeTimedKindRef.current === kind &&
@@ -273,6 +276,12 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         isTimeoutRef.current = true;
         setWarningModalOpen(true);
         if (onAutoSubmitRef.current) onAutoSubmitRef.current();
+      } else if (hadActiveFsCountdown && countdownDeadlineRef.current && countdownDeadlineRef.current > Date.now()) {
+        // Countdown still active (neither resumed nor locked): keep ticking so UI never freezes
+        stopCountdownInterval();
+        countdownIntervalRef.current = setInterval(() => {
+          syncCountdownTick();
+        }, 200);
       }
     } catch (err: any) {
       if (!isMountedRef.current) return;
@@ -288,6 +297,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         if (onAutoSubmitRef.current) onAutoSubmitRef.current();
       } else if (hadActiveFsCountdown && countdownDeadlineRef.current && countdownDeadlineRef.current > Date.now()) {
         // Network failure while deadline is still running: resume local tick so countdown never freezes
+        stopCountdownInterval();
         countdownIntervalRef.current = setInterval(() => {
           syncCountdownTick();
         }, 200);
@@ -329,6 +339,11 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         isTimeoutRef.current = true;
         setWarningModalOpen(true);
         if (onAutoSubmitRef.current) onAutoSubmitRef.current();
+      } else if (hadActiveTabCountdown && countdownDeadlineRef.current && countdownDeadlineRef.current > Date.now()) {
+        stopCountdownInterval();
+        countdownIntervalRef.current = setInterval(() => {
+          syncCountdownTick();
+        }, 200);
       }
     } catch (err: any) {
       if (!isMountedRef.current) return;
@@ -343,6 +358,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         setWarningModalOpen(true);
         if (onAutoSubmitRef.current) onAutoSubmitRef.current();
       } else if (hadActiveTabCountdown && countdownDeadlineRef.current && countdownDeadlineRef.current > Date.now()) {
+        stopCountdownInterval();
         countdownIntervalRef.current = setInterval(() => {
           syncCountdownTick();
         }, 200);
@@ -694,7 +710,8 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
               // Exits 1 & 2: Start 5-second server-authoritative return countdown
               const serverDeadline = resData?.deadline;
               const deadlineMs = serverDeadline ? new Date(serverDeadline).getTime() : undefined;
-              startReturnCountdown(deadlineMs, 'FULLSCREEN_EXIT');
+              const serverSec = typeof resData?.countdownSeconds === 'number' ? resData.countdownSeconds : undefined;
+              startReturnCountdown(deadlineMs, 'FULLSCREEN_EXIT', serverSec);
             }
           } finally {
             startingFullscreenExitRef.current = false;
@@ -736,7 +753,8 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         } else {
           const serverDeadline = resData?.deadline;
           const deadlineMs = serverDeadline ? new Date(serverDeadline).getTime() : undefined;
-          startReturnCountdown(deadlineMs, 'TAB_SWITCH');
+          const serverSec = typeof resData?.countdownSeconds === 'number' ? resData.countdownSeconds : undefined;
+          startReturnCountdown(deadlineMs, 'TAB_SWITCH', serverSec);
         }
       } else {
         // Tab became visible again — sync active countdown display & resolve TAB_SWITCH countdown with server

@@ -35,8 +35,19 @@ export interface OptimizationEvaluationInput {
   targetTimeComplexity?: string | null;
 }
 
+export type OptimizationStatus =
+  | 'OPTIMIZATION_SUCCESSFUL'
+  | 'OPTIMIZATION_NOT_SATISFIED'
+  | 'INCORRECT_OUTPUT'
+  | 'COMPILATION_ERROR'
+  | 'RUNTIME_ERROR'
+  | 'TIME_LIMIT_EXCEEDED';
+
 export interface OptimizationEvaluationOutput {
   status: SubmissionStatus;
+  optimizationStatus: OptimizationStatus;
+  optimizationSatisfied: boolean;
+  optimizationMessage: string;
   finalScore: number;
   rawScoreBeforeHints: number;
   hintPenaltyApplied: number;
@@ -96,28 +107,60 @@ export class OptimizationEvaluatorService {
 
     const safePenalty = Math.max(0, Math.round(totalHintPenalty || 0));
 
-    // Zero tests or zero passed -> zero score
+    // Zero tests or any non-ACCEPTED overall status -> optimization NOT satisfied
     if (totalTests === 0 || passedTests === 0 || execution.overallStatus !== 'ACCEPTED') {
-      // Partial correctness ONLY if some tests passed; NEVER award efficiency bonus to incorrect code
+      const publicResults = execution.testResults.filter((t) => t.isPublic);
+      const allPublicPassed =
+        publicResults.length > 0 && publicResults.every((t) => t.passed);
+
+      let optimizationStatus: OptimizationStatus = 'INCORRECT_OUTPUT';
+      let optimizationMessage = 'Incorrect output. Fix functional correctness before optimizing.';
+
+      if (execution.overallStatus === 'COMPILATION_ERROR') {
+        optimizationStatus = 'COMPILATION_ERROR';
+        optimizationMessage = execution.compilerError || 'Compilation failed.';
+      } else if (execution.overallStatus === 'RUNTIME_ERROR') {
+        optimizationStatus = 'RUNTIME_ERROR';
+        optimizationMessage = 'Runtime error occurred during execution.';
+      } else if (execution.overallStatus === 'TIME_LIMIT_EXCEEDED' && allPublicPassed) {
+        // Passed small public cases but timed out on large hidden performance benchmark
+        optimizationStatus = 'OPTIMIZATION_NOT_SATISFIED';
+        optimizationMessage =
+          'Correct output, but optimization requirements not satisfied. Improve your algorithm to achieve O(N) time complexity.';
+      } else if (execution.overallStatus === 'TIME_LIMIT_EXCEEDED') {
+        optimizationStatus = 'TIME_LIMIT_EXCEEDED';
+        optimizationMessage = 'Time Limit Exceeded before completing sample test cases.';
+      }
+
+      // Partial correctness ONLY if some tests passed; NEVER award efficiency bonus to non-ACCEPTED code
       const partialCorrectness =
-        totalTests > 0 && passedTests > 0
+        totalTests > 0 && passedTests > 0 && optimizationStatus !== 'OPTIMIZATION_NOT_SATISFIED'
           ? Math.round((passedTests / totalTests) * correctnessPool)
           : 0;
       const finalScore = Math.max(0, Math.min(maxPoints, partialCorrectness - safePenalty));
 
       return {
         status: execution.overallStatus,
+        optimizationStatus,
+        optimizationSatisfied: false,
+        optimizationMessage,
         finalScore,
         rawScoreBeforeHints: partialCorrectness,
         hintPenaltyApplied: safePenalty,
         metadata: {
           mode: 'OPTIMIZATION',
           language: normLang,
+          optimizationStatus,
+          optimizationSatisfied: false,
+          optimizationMessage,
           passedTests,
           totalTests,
           correctnessScore: partialCorrectness,
           efficiencyScore: 0,
-          efficiencyTier: 'INCORRECT_NO_EFFICIENCY_BONUS',
+          efficiencyTier:
+            optimizationStatus === 'OPTIMIZATION_NOT_SATISFIED'
+              ? 'SUBOPTIMAL_TLE'
+              : 'INCORRECT_NO_EFFICIENCY_BONUS',
           rawScoreBeforeHints: partialCorrectness,
           totalHintPenalty: safePenalty,
           unlockedHintsCount,
@@ -179,24 +222,32 @@ export class OptimizationEvaluatorService {
 
       const budgetRatio = maxNormMs / effectiveMaxComputeBudget;
 
-      // Penalize only when normalized large-input runtime consumes heavy share AND exhibits steep growth
-      if (budgetRatio <= 0.65 || (largest.runtimeMs <= profile.startupOffsetMs + 80)) {
+      // Penalize when normalized large-input runtime consumes heavy share or exhibits super-linear growth
+      const superLinearSlowdown =
+        sizeRatio >= 50 &&
+        growthRatio > Math.max(25, sizeRatio * 3) &&
+        largest.normalizedComputeMs > 30;
+
+      if (superLinearSlowdown || budgetRatio > 1.6) {
+        efficiencyFraction = 0;
+        efficiencyTier = 'SUBOPTIMAL';
+      } else if (budgetRatio <= 0.65 || largest.runtimeMs <= profile.startupOffsetMs + 80) {
         efficiencyFraction = 1.0;
         efficiencyTier = 'OPTIMAL';
       } else if (budgetRatio <= 1.05 && growthRatio <= Math.max(10, sizeRatio * 3)) {
         efficiencyFraction = 0.85;
         efficiencyTier = 'GOOD';
-      } else if (budgetRatio <= 1.6) {
+      } else {
         efficiencyFraction = 0.65;
         efficiencyTier = 'ACCEPTABLE';
-      } else {
-        efficiencyFraction = 0.4;
-        efficiencyTier = 'SUBOPTIMAL';
       }
     } else {
       // Single-tier fallback: check headroom against calibrated budget
       const budgetRatio = maxNormMs / effectiveMaxComputeBudget;
-      if (budgetRatio <= 0.85 || maxRawMs <= profile.startupOffsetMs + 80) {
+      if (budgetRatio > 1.6) {
+        efficiencyFraction = 0;
+        efficiencyTier = 'SUBOPTIMAL';
+      } else if (budgetRatio <= 0.85 || maxRawMs <= profile.startupOffsetMs + 80) {
         efficiencyFraction = 1.0;
         efficiencyTier = 'OPTIMAL';
       } else if (budgetRatio <= 1.4) {
@@ -208,27 +259,46 @@ export class OptimizationEvaluatorService {
       }
     }
 
+    const optimizationSatisfied = efficiencyTier !== 'SUBOPTIMAL';
+    const optimizationStatus: OptimizationStatus = optimizationSatisfied
+      ? 'OPTIMIZATION_SUCCESSFUL'
+      : 'OPTIMIZATION_NOT_SATISFIED';
+    const optimizationMessage = optimizationSatisfied
+      ? 'Optimization Successful! Your solution meets the required O(N) complexity.'
+      : 'Correct output, but optimization requirements not satisfied. Improve your algorithm to achieve O(N) time complexity.';
+
     // Penalize excessive memory (> 90% of configured limit) slightly within efficiency score
     const memLimitKb = memoryLimitMb * 1024;
-    if (execution.memoryKb > memLimitKb * 0.9) {
+    if (optimizationSatisfied && execution.memoryKb > memLimitKb * 0.9) {
       efficiencyFraction = Math.max(0.25, efficiencyFraction - 0.15);
     }
 
-    const efficiencyScore = Math.round(efficiencyPool * efficiencyFraction);
-    const rawScoreBeforeHints = Math.min(maxPoints, correctnessScore + efficiencyScore);
-    const finalScore = Math.max(0, Math.min(maxPoints, rawScoreBeforeHints - safePenalty));
+    // Correct-but-unoptimized solutions must NOT receive optimization points or pass
+    const efficiencyScore = optimizationSatisfied ? Math.round(efficiencyPool * efficiencyFraction) : 0;
+    const rawScoreBeforeHints = optimizationSatisfied
+      ? Math.min(maxPoints, correctnessScore + efficiencyScore)
+      : 0;
+    const finalScore = optimizationSatisfied
+      ? Math.max(0, Math.min(maxPoints, rawScoreBeforeHints - safePenalty))
+      : 0;
 
     return {
-      status: 'ACCEPTED',
+      status: optimizationSatisfied ? 'ACCEPTED' : 'TIME_LIMIT_EXCEEDED',
+      optimizationStatus,
+      optimizationSatisfied,
+      optimizationMessage,
       finalScore,
       rawScoreBeforeHints,
       hintPenaltyApplied: safePenalty,
       metadata: {
         mode: 'OPTIMIZATION',
         language: normLang,
+        optimizationStatus,
+        optimizationSatisfied,
+        optimizationMessage,
         passedTests,
         totalTests,
-        correctnessScore,
+        correctnessScore: optimizationSatisfied ? correctnessScore : 0,
         efficiencyScore,
         efficiencyTier,
         rawScoreBeforeHints,

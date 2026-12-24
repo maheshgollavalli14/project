@@ -683,22 +683,6 @@ export class ContestController {
 
       const alreadyUnlocked = existingUsages.find((u) => u.hintOrder === orderNum);
       if (!alreadyUnlocked) {
-        // Verify all configured prior hints are already unlocked sequentially
-        const requiredPriorOrders = parsedHints
-          .filter((h) => h.order < orderNum)
-          .map((h) => h.order);
-        const unlockedOrders = new Set(existingUsages.map((u) => u.hintOrder));
-        const missingPrior = requiredPriorOrders.find((ord) => !unlockedOrders.has(ord));
-
-        if (missingPrior !== undefined) {
-          res.status(400).json({
-            success: false,
-            code: 'HINT_SEQUENCE_REQUIRED',
-            message: `Please unlock Hint ${missingPrior} before unlocking Hint ${orderNum}.`,
-          });
-          return;
-        }
-
         try {
           await prisma.questionHintUsage.create({
             data: {
