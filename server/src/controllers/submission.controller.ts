@@ -2,7 +2,8 @@ import { Response, NextFunction } from 'express';
 import { prisma } from '../config/db.js';
 import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { TimerService } from '../services/timer.service.js';
-import { IsolatedRunner } from '../services/execution/isolatedRunner.js';
+import { weightedScore } from '../services/contest.service.js';
+import { isUnmodifiedStarter } from '../utils/starterCode.js';
 import { executionQueueService } from '../services/execution/executionQueue.service.js';
 import { ScoringService } from '../services/scoring.service.js';
 import { QualificationService } from '../services/qualification.service.js';
@@ -47,6 +48,47 @@ const submitSchema = z.object({
   code: z.string().optional(),
   selectedOptionId: z.string().optional(),
 });
+
+function judge(
+  req: AuthenticatedRequest,
+  question: any,
+  mode: 'RUN' | 'SUBMIT',
+  language: string,
+  code: string
+) {
+  return executionQueueService.runAndWait({
+    userId: req.user!.userId,
+    userRole: req.user!.role,
+    questionId: question.id,
+    roundId: question.roundId,
+    mode,
+    language,
+    code,
+    testCases: question.testCases,
+    timeLimitMs: question.timeLimitMs,
+    memoryLimitMb: question.memoryLimitMb,
+  });
+}
+
+/** Question with every test case. Cached briefly: the large tests are megabytes per question. */
+async function loadFullQuestion(questionId: string): Promise<any> {
+  const ttl = getContestCacheTtlMs();
+  const key = `q_full:${questionId}`;
+  const cached = ttl > 0 ? contestMetaCache.get(key) : undefined;
+  if (cached) return cached;
+  const question = await prisma.question.findUnique({
+    where: { id: questionId },
+    include: { round: true, options: true, testCases: true },
+  });
+  if (question && ttl > 0) contestMetaCache.set(key, question, ttl);
+  return question;
+}
+
+const STARTER_UNCHANGED = {
+  success: false,
+  code: 'STARTER_UNCHANGED',
+  message: 'This is still the original starter code. Change it before you submit.',
+};
 
 export class SubmissionController {
   /**
@@ -174,10 +216,7 @@ export class SubmissionController {
       const userId = req.user!.userId;
       const validated = submitSchema.parse(req.body);
 
-      const question: any = await prisma.question.findUnique({
-        where: { id: questionId },
-        include: { round: true, options: true, testCases: true },
-      });
+      const question: any = await loadFullQuestion(questionId);
 
       if (!question) {
         res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });
@@ -191,6 +230,11 @@ export class SubmissionController {
 
       if (!validated.code || !validated.code.trim()) {
         res.status(400).json({ success: false, message: 'Code is required', code: 'CODE_REQUIRED' });
+        return;
+      }
+
+      if (req.user?.role !== 'ADMIN' && isUnmodifiedStarter(question, validated.language, validated.code)) {
+        res.status(400).json(STARTER_UNCHANGED);
         return;
       }
 
@@ -337,7 +381,7 @@ export class SubmissionController {
               hintPenalty = evaluated.hintPenaltyApplied;
               evaluationMetadata = evaluated.metadata;
             } else if (totalCount > 0) {
-              earnedScore = Math.round((passedCount / totalCount) * question.points);
+              earnedScore = weightedScore(execution, question.points);
             }
 
             const submission = await prisma.submission.create({
@@ -505,13 +549,7 @@ export class SubmissionController {
         execLanguage = normLang;
       }
 
-      const results = await IsolatedRunner.executeCode(
-        execLanguage,
-        validated.code,
-        question.testCases,
-        question.timeLimitMs,
-        question.memoryLimitMb
-      );
+      const results = await judge(req, question, 'RUN', execLanguage, validated.code);
 
       res.status(200).json({
         success: true,
@@ -532,25 +570,20 @@ export class SubmissionController {
       const validated = submitSchema.parse(req.body);
 
       await withQuestionSubmissionLock(userId, questionId, async () => {
-        const cacheTtl = getContestCacheTtlMs();
-        const fullQKey = `q_full:${questionId}`;
-        let question: any = cacheTtl > 0 ? contestMetaCache.get(fullQKey) : undefined;
-        if (!question) {
-          question = await prisma.question.findUnique({
-            where: { id: questionId },
-            include: {
-              round: true,
-              options: true,
-              testCases: true,
-            },
-          });
-          if (question && cacheTtl > 0) {
-            contestMetaCache.set(fullQKey, question, cacheTtl);
-          }
-        }
+        const question: any = await loadFullQuestion(questionId);
 
         if (!question) {
           res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });
+          return;
+        }
+
+        if (
+          req.user?.role !== 'ADMIN' &&
+          question.type !== 'MCQ' &&
+          question.type !== 'OUTPUT_PREDICTION' &&
+          isUnmodifiedStarter(question, validated.language, validated.code)
+        ) {
+          res.status(400).json(STARTER_UNCHANGED);
           return;
         }
 
@@ -689,13 +722,7 @@ export class SubmissionController {
           ]);
 
           const [execution, hintUsages] = await Promise.all([
-            IsolatedRunner.executeCode(
-              normLang,
-              validated.code,
-              question.testCases,
-              question.timeLimitMs,
-              question.memoryLimitMb
-            ),
+            judge(req, question, 'SUBMIT', normLang, validated.code),
             prisma.questionHintUsage.findMany({
               where: { userId, questionId },
             }),
@@ -748,13 +775,7 @@ export class SubmissionController {
             return;
           }
 
-          const execution = await IsolatedRunner.executeCode(
-            validated.language || 'python',
-            validated.code,
-            question.testCases,
-            question.timeLimitMs,
-            question.memoryLimitMb
-          );
+          const execution = await judge(req, question, 'SUBMIT', validated.language || 'python', validated.code);
 
           status = execution.overallStatus;
           passedCount = execution.passedTests;
@@ -764,7 +785,7 @@ export class SubmissionController {
           errorOutput = execution.compilerError || null;
 
           if (totalCount > 0) {
-            earnedScore = Math.round((passedCount / totalCount) * question.points);
+            earnedScore = weightedScore(execution, question.points);
           }
 
           safeResults = execution.testResults.map((t) => ({

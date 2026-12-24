@@ -1,5 +1,9 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { api } from '../../services/api.js';
+import { runOnJudge } from '../../services/judge.js';
+import { useRoundTimeUp } from '../../services/useRoundTimeUp.js';
+import { ProblemText } from '../../components/ProblemText.js';
+import { JudgeStatus } from '../../components/JudgeStatus.js';
 import { useContestSocket } from '../../services/socket.js';
 import { useAuthStore } from '../../stores/authStore.js';
 import { useContestStore } from '../../stores/contestStore.js';
@@ -27,6 +31,8 @@ export const Round3: React.FC = () => {
   const [code, setCode] = useState('');
   const [language, setLanguage] = useState<string>('python');
   const [isRunning, setIsRunning] = useState(false);
+  const [judgeStatus, setJudgeStatus] = useState<string | null>(null);
+  const [timeIsUp, setTimeIsUp] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFinalModalOpen, setIsFinalModalOpen] = useState(false);
   const [isFinalSubmitting, setIsFinalSubmitting] = useState(false);
@@ -116,6 +122,14 @@ export const Round3: React.FC = () => {
     setTimeout(() => navigate('/dashboard'), 2500);
   }, [navigate]);
 
+  // When the clock hits zero, save the last edits; the server then grades all saved work
+  useRoundTimeUp(round?.id, async () => {
+    await handleBeforeFullscreenExit();
+    setTimeIsUp(true);
+    setSubmissionComplete(true);
+    setTimeout(() => navigate('/dashboard'), 5000);
+  });
+
   // Debounced autosave effect for code changes (skips duplicate unchanged payloads)
   useEffect(() => {
     if (!currentQ) return;
@@ -175,10 +189,10 @@ export const Round3: React.FC = () => {
     setConsoleOutput(null);
 
     try {
-      const res = await api.post(`/api/questions/${currentQ.id}/run`, {
+      const res = await runOnJudge(currentQ.id, 'run', {
         code: userCode,
         language: lang,
-      });
+      }, setJudgeStatus);
       setConsoleOutput({ ...res.data, isRun: true });
     } catch (err: any) {
       setConsoleOutput({ error: err.message, isRun: true });
@@ -192,10 +206,10 @@ export const Round3: React.FC = () => {
     setIsSubmitting(true);
 
     try {
-      const res = await api.post(`/api/questions/${currentQ.id}/submit`, {
+      const res = await runOnJudge(currentQ.id, 'submit', {
         code: userCode,
         language: lang,
-      });
+      }, setJudgeStatus);
       if (res.success) {
         setConsoleOutput({ isRun: false, submitted: true });
       }
@@ -213,7 +227,7 @@ export const Round3: React.FC = () => {
     setIsFinalSubmitting(true);
     try {
       if (currentQ) {
-        await api.post(`/api/questions/${currentQ.id}/save`, { code }).catch(() => {});
+        await api.post(`/api/questions/${currentQ.id}/save`, { code, language }).catch(() => {});
       }
       const res = await api.post(`/api/rounds/${round.id}/finalize`);
       if (res.success) {
@@ -263,10 +277,12 @@ export const Round3: React.FC = () => {
               Submission Confirmed
             </span>
             <h2 className="text-2xl font-black text-white">
-              Round 3 Submitted Successfully
+              {timeIsUp ? "Time's up. Your work is saved" : 'Round 3 Submitted Successfully'}
             </h2>
             <p className="text-sm font-medium text-slate-200">
-              This round is now locked and cannot be reopened.
+              {timeIsUp
+                ? 'Everything you saved is being graded now. You do not need to do anything.'
+                : 'This round is now locked and cannot be reopened.'}
             </p>
             <p className="text-xs text-slate-400 pt-2">
               Redirecting you to the dashboard...
@@ -355,6 +371,7 @@ export const Round3: React.FC = () => {
 
   return (
     <div className="h-[calc(100vh-5rem)] flex flex-col bg-[#060712] overflow-hidden">
+      <JudgeStatus text={judgeStatus} />
       {round && (
         <AntiCheatGuard
           contestId={round.contestId}
@@ -454,7 +471,7 @@ export const Round3: React.FC = () => {
               </div>
 
               <div className="text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">
-                {currentQ.description}
+                <ProblemText text={currentQ.description} />
               </div>
 
               {currentQ.constraints && (

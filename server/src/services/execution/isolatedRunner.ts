@@ -5,6 +5,23 @@ import { spawn } from 'child_process';
 import crypto from 'crypto';
 import { logger } from '../../utils/logger.js';
 import { SubmissionStatus } from '@prisma/client';
+import {
+  acquireSandboxUid,
+  assertExecutionAllowed,
+  giveFolderToSandbox,
+  killSandboxProcesses,
+  limitCommand,
+  releaseSandboxUid,
+} from './sandbox.js';
+
+/** Large enough for every built-in test; output beyond this is a runaway program. */
+const MAX_STDIN_BYTES = 8 * 1024 * 1024;
+const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
+/** Longest output echoed back to the browser */
+const MAX_ECHO_CHARS = 10_000;
+
+const echo = (text: string) =>
+  text.length > MAX_ECHO_CHARS ? `${text.slice(0, MAX_ECHO_CHARS)}\n... (output shortened)` : text;
 
 class BoundedExecutionQueue {
   private active = 0;
@@ -122,11 +139,20 @@ export class IsolatedRunner {
     return this.executionQueue.getStats();
   }
 
-  private static killProcessTree(child: ReturnType<typeof spawn>) {
+  private static killProcessTree(child: ReturnType<typeof spawn>, uid: number | null = null) {
     try {
+      killSandboxProcesses(uid);
       if (process.platform === 'win32' && child.pid) {
         spawn('taskkill', ['/pid', child.pid.toString(), '/f', '/t']);
       } else {
+        // Children run in their own process group, so this also stops anything they started
+        if (child.pid) {
+          try {
+            process.kill(-child.pid, 'SIGKILL');
+          } catch {
+            // Group already gone
+          }
+        }
         child.kill('SIGKILL');
       }
     } catch {
@@ -138,13 +164,15 @@ export class IsolatedRunner {
     if (!fs.existsSync(this.tempBaseDir)) {
       fs.mkdirSync(this.tempBaseDir, { recursive: true });
     }
+    // Participant code may pass through this folder but not list who else is running
+    if (process.platform !== 'win32') fs.chmodSync(this.tempBaseDir, 0o711);
   }
 
   /**
    * Constructs an execution environment with access to all installed compilers & runtimes
    * (Python, Java, GCC, G++) without leaking server secrets or database credentials.
    */
-  private static getExecutionEnv(): Record<string, string> {
+  private static getExecutionEnv(workDir: string): Record<string, string> {
     let currentPath = process.env.PATH || '';
 
     // Automatically discover WinLibs / MinGW bin directory if installed via winget or chocolatey
@@ -172,8 +200,10 @@ export class IsolatedRunner {
     return {
       PATH: currentPath,
       PYTHONUNBUFFERED: '1',
-      TEMP: os.tmpdir(),
-      TMP: os.tmpdir(),
+      HOME: workDir,
+      TMPDIR: workDir,
+      TEMP: workDir,
+      TMP: workDir,
       ...(process.platform === 'win32'
         ? {
             SystemRoot: process.env.SystemRoot || 'C:\\Windows',
@@ -226,17 +256,22 @@ export class IsolatedRunner {
     timeLimitMs = 3000,
     memoryLimitMb = 128
   ): Promise<ExecutionResult> {
+    assertExecutionAllowed();
     await this.executionQueue.acquire();
-    this.ensureBaseDir();
     const runId = crypto.randomUUID();
     const workDir = path.join(this.tempBaseDir, `run_${runId}`);
-    fs.mkdirSync(workDir, { recursive: true });
+    let uid: number | null = null;
 
     const normalizedLang = (language || '').toLowerCase().trim();
 
     try {
+      this.ensureBaseDir();
+      fs.mkdirSync(workDir, { recursive: true });
+      uid = acquireSandboxUid();
+
       // 1. Prepare files and determine class/file names
       const { sourceFile, className } = this.writeSourceFile(workDir, normalizedLang, code);
+      giveFolderToSandbox(workDir, uid);
 
       logger.info('Preparing code execution', 'IsolatedRunner', {
         language: normalizedLang,
@@ -248,7 +283,7 @@ export class IsolatedRunner {
       // 2. Compilation step (for compiled languages Java, C++, C)
       let compilationTimeMs = 0;
       if (normalizedLang === 'java') {
-        const compileResult = await this.compileJava(workDir, sourceFile);
+        const compileResult = await this.compileJava(workDir, sourceFile, uid);
         compilationTimeMs = compileResult.compilationTimeMs;
         if (!compileResult.success) {
           logger.warn('Java compilation failed', 'IsolatedRunner', {
@@ -262,7 +297,7 @@ export class IsolatedRunner {
           );
         }
       } else if (normalizedLang === 'cpp' || normalizedLang === 'c++') {
-        const compileResult = await this.compileCpp(workDir, sourceFile);
+        const compileResult = await this.compileCpp(workDir, sourceFile, uid);
         compilationTimeMs = compileResult.compilationTimeMs;
         if (!compileResult.success) {
           logger.warn('C++ compilation failed', 'IsolatedRunner', {
@@ -276,7 +311,7 @@ export class IsolatedRunner {
           );
         }
       } else if (normalizedLang === 'c') {
-        const compileResult = await this.compileC(workDir, sourceFile);
+        const compileResult = await this.compileC(workDir, sourceFile, uid);
         compilationTimeMs = compileResult.compilationTimeMs;
         if (!compileResult.success) {
           logger.warn('C compilation failed', 'IsolatedRunner', {
@@ -308,7 +343,8 @@ export class IsolatedRunner {
           className,
           tc,
           timeLimitMs,
-          memoryLimitMb
+          memoryLimitMb,
+          uid
         );
         results.push(testRes);
         totalRuntime = Math.max(totalRuntime, testRes.runtimeMs);
@@ -346,13 +382,14 @@ export class IsolatedRunner {
         testResults: results,
       };
     } finally {
-      this.executionQueue.release();
-      // Clean up workspace completely
+      // Stop leftovers and clean up BEFORE giving the slot to the next participant
       try {
+        releaseSandboxUid(uid);
         fs.rmSync(workDir, { recursive: true, force: true });
       } catch (e) {
         logger.warn('Failed to clean worker directory', 'IsolatedRunner', { workDir });
       }
+      this.executionQueue.release();
     }
   }
 
@@ -441,13 +478,17 @@ export class IsolatedRunner {
     args: string[],
     workDir: string,
     failPrefix: string,
-    missingCompilerMsg: string
+    missingCompilerMsg: string,
+    uid: number | null
   ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     return new Promise((resolve) => {
       let compileStartNs = process.hrtime.bigint();
-      const proc = spawn(cmd, args, {
+      const limited = limitCommand(uid, cmd, args, this.COMPILE_TIMEOUT_MS / 1000);
+      const proc = spawn(limited.cmd, limited.args, {
         cwd: workDir,
-        env: this.getExecutionEnv(),
+        env: this.getExecutionEnv(workDir),
+        detached: process.platform !== 'win32',
+        ...(uid !== null ? { uid, gid: uid } : {}),
       });
 
       proc.once('spawn', () => {
@@ -463,7 +504,7 @@ export class IsolatedRunner {
 
       const timer = setTimeout(() => {
         timedOut = true;
-        this.killProcessTree(proc);
+        this.killProcessTree(proc, uid);
       }, this.COMPILE_TIMEOUT_MS);
 
       proc.stderr.on('data', (d) => {
@@ -499,28 +540,31 @@ export class IsolatedRunner {
 
   private static async compileJava(
     workDir: string,
-    sourceFile: string
+    sourceFile: string,
+    uid: number | null
   ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     const fileName = path.basename(sourceFile);
-    return this.runCompilerCommand('javac', [fileName], workDir, 'Java Compilation failed', 'Java compiler not available');
+    return this.runCompilerCommand('javac', ['-J-XX:+UseSerialGC', fileName], workDir, 'Java Compilation failed', 'Java compiler not available', uid);
   }
 
   private static async compileCpp(
     workDir: string,
-    sourceFile: string
+    sourceFile: string,
+    uid: number | null
   ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     const fileName = path.basename(sourceFile);
     const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
-    return this.runCompilerCommand('g++', ['-O2', '-std=c++17', '-o', exeName, fileName], workDir, 'C++ compilation failed', 'C++ compiler (g++) not available');
+    return this.runCompilerCommand('g++', ['-O2', '-std=c++17', '-o', exeName, fileName], workDir, 'C++ compilation failed', 'C++ compiler (g++) not available', uid);
   }
 
   private static async compileC(
     workDir: string,
-    sourceFile: string
+    sourceFile: string,
+    uid: number | null
   ): Promise<{ success: boolean; error?: string; compilationTimeMs: number }> {
     const fileName = path.basename(sourceFile);
     const exeName = process.platform === 'win32' ? 'solution.exe' : 'solution';
-    return this.runCompilerCommand('gcc', ['-O2', '-std=c11', '-o', exeName, fileName], workDir, 'C compilation failed', 'C compiler (gcc) not available');
+    return this.runCompilerCommand('gcc', ['-O2', '-std=c11', '-o', exeName, fileName], workDir, 'C compilation failed', 'C compiler (gcc) not available', uid);
   }
 
   private static async runSingleTestCase(
@@ -530,10 +574,11 @@ export class IsolatedRunner {
     className: string | undefined,
     tc: TestCaseInput,
     timeLimitMs: number,
-    memoryLimitMb = 128
+    memoryLimitMb = 128,
+    uid: number | null = null
   ): Promise<TestCaseResult> {
     const normalized = (language || '').toLowerCase().trim();
-    const execEnv = this.getExecutionEnv();
+    const execEnv = this.getExecutionEnv(workDir);
     const isPython = normalized !== 'java' && normalized !== 'cpp' && normalized !== 'c++' && normalized !== 'c';
 
     let cmd = isPython ? this.resolvePythonCommand(process.platform, execEnv.PATH) : 'python';
@@ -542,7 +587,7 @@ export class IsolatedRunner {
     if (normalized === 'java') {
       cmd = 'java';
       const safeHeapMb = Math.max(32, Math.floor(memoryLimitMb));
-      args = [`-Xmx${safeHeapMb}m`, '-cp', '.', className || 'Main'];
+      args = [`-Xmx${safeHeapMb}m`, '-XX:+UseSerialGC', '-cp', '.', className || 'Main'];
     } else if (normalized === 'cpp' || normalized === 'c++' || normalized === 'c') {
       const exeName = process.platform === 'win32' ? 'solution.exe' : './solution';
       cmd = path.join(workDir, exeName);
@@ -556,7 +601,7 @@ export class IsolatedRunner {
       testCaseId: tc.id,
     });
 
-    const firstAttempt = await this.spawnTestCaseProcess(workDir, cmd, args, execEnv, tc, timeLimitMs, memoryLimitMb);
+    const firstAttempt = await this.spawnTestCaseProcess(workDir, cmd, args, execEnv, tc, timeLimitMs, memoryLimitMb, uid);
     if (
       isPython &&
       process.platform !== 'win32' &&
@@ -565,7 +610,7 @@ export class IsolatedRunner {
       firstAttempt.errorMessage?.includes('ENOENT')
     ) {
       logger.warn('python3 binary not found; falling back to python', 'IsolatedRunner', { testCaseId: tc.id });
-      return this.spawnTestCaseProcess(workDir, 'python', args, execEnv, tc, timeLimitMs, memoryLimitMb);
+      return this.spawnTestCaseProcess(workDir, 'python', args, execEnv, tc, timeLimitMs, memoryLimitMb, uid);
     }
 
     return firstAttempt;
@@ -591,7 +636,8 @@ export class IsolatedRunner {
     execEnv: Record<string, string>,
     tc: TestCaseInput,
     timeLimitMs: number,
-    memoryLimitMb = 128
+    memoryLimitMb = 128,
+    uid: number | null = null
   ): Promise<TestCaseResult> {
     const memoryLimitKb = Math.max(8, Math.floor(memoryLimitMb)) * 1024;
 
@@ -599,15 +645,23 @@ export class IsolatedRunner {
       let startNs = process.hrtime.bigint();
       let isTimedOut = false;
       let isMemoryExceeded = false;
+      let isOutputExceeded = false;
       let peakMemoryKb = 0;
       let execTimer: NodeJS.Timeout | null = null;
       let winProbe: ReturnType<typeof spawn> | null = null;
       let timerStarted = false;
 
       // Spawn with clean environment - NEVER leak database or server secrets
-      const child = spawn(cmd, args, {
+      const limited = limitCommand(uid, cmd, args, timeLimitMs / 1000);
+      const child = spawn(limited.cmd, limited.args, {
         cwd: workDir,
         env: execEnv,
+        detached: process.platform !== 'win32',
+        ...(uid !== null ? { uid, gid: uid } : {}),
+      });
+      // A background process can keep the output pipe open for ever; stop it when the main one ends
+      child.once('exit', () => {
+        if (process.platform !== 'win32') this.killProcessTree(child, uid);
       });
 
       const startExecutionTimer = () => {
@@ -616,7 +670,7 @@ export class IsolatedRunner {
         startNs = process.hrtime.bigint();
         execTimer = setTimeout(() => {
           isTimedOut = true;
-          this.killProcessTree(child);
+          this.killProcessTree(child, uid);
         }, timeLimitMs);
       };
 
@@ -624,7 +678,7 @@ export class IsolatedRunner {
       const spawnGuardTimer = setTimeout(() => {
         if (!timerStarted) {
           isTimedOut = true;
-          this.killProcessTree(child);
+          this.killProcessTree(child, uid);
         }
       }, Math.max(5000, timeLimitMs));
       if (typeof spawnGuardTimer.unref === 'function') spawnGuardTimer.unref();
@@ -668,7 +722,7 @@ export class IsolatedRunner {
             if (kb > peakMemoryKb) peakMemoryKb = kb;
             if (kb > memoryLimitKb) {
               isMemoryExceeded = true;
-              this.killProcessTree(child);
+              this.killProcessTree(child, uid);
             }
           }, 25);
         } else if (process.platform === 'win32') {
@@ -692,7 +746,7 @@ export class IsolatedRunner {
                   if (kb > peakMemoryKb) peakMemoryKb = kb;
                   if (kb > memoryLimitKb) {
                     isMemoryExceeded = true;
-                    this.killProcessTree(child);
+                    this.killProcessTree(child, uid);
                   }
                 }
               }
@@ -708,14 +762,13 @@ export class IsolatedRunner {
         }
       }
 
-      // Guard child.stdin against EPIPE and cap stdin payload size (2 MB)
+      // Guard child.stdin against EPIPE and cap stdin payload size
       if (child.stdin) {
         child.stdin.on('error', () => {
           // Safe to ignore EPIPE / ERR_STREAM_DESTROYED when child exits early
         });
         if (tc.input) {
-          const maxStdinBytes = 2 * 1024 * 1024;
-          const rawInput = tc.input.length > maxStdinBytes ? tc.input.slice(0, maxStdinBytes) : tc.input;
+          const rawInput = tc.input.length > MAX_STDIN_BYTES ? tc.input.slice(0, MAX_STDIN_BYTES) : tc.input;
           const inputData = rawInput.endsWith('\n') ? rawInput : `${rawInput}\n`;
           try {
             child.stdin.write(inputData);
@@ -731,8 +784,11 @@ export class IsolatedRunner {
       }
 
       child.stdout.on('data', (data) => {
-        if (stdout.length < 100000) {
-          stdout += data.toString();
+        if (isOutputExceeded) return;
+        stdout += data.toString();
+        if (stdout.length > MAX_STDOUT_BYTES) {
+          isOutputExceeded = true;
+          this.killProcessTree(child, uid);
         }
       });
 
@@ -778,6 +834,22 @@ export class IsolatedRunner {
           return;
         }
 
+        if (isOutputExceeded) {
+          resolve({
+            testCaseId: tc.id,
+            isPublic: tc.isPublic,
+            passed: false,
+            input: tc.isPublic ? tc.input : undefined,
+            expectedOutput: tc.isPublic ? tc.expectedOutput : undefined,
+            actualOutput: 'Output Limit Exceeded',
+            runtimeMs: elapsedMs,
+            memoryKb: peakMemoryKb,
+            status: 'RUNTIME_ERROR',
+            errorMessage: 'Program printed too much output',
+          });
+          return;
+        }
+
         if (exitCode !== 0) {
           resolve({
             testCaseId: tc.id,
@@ -813,7 +885,7 @@ export class IsolatedRunner {
           passed,
           input: tc.isPublic ? tc.input : undefined,
           expectedOutput: tc.isPublic ? rawExpectedDisplay : undefined,
-          actualOutput: tc.isPublic ? rawActualDisplay : undefined,
+          actualOutput: tc.isPublic ? echo(rawActualDisplay) : undefined,
           runtimeMs: elapsedMs,
           memoryKb: peakMemoryKb,
           status: passed ? 'ACCEPTED' : 'WRONG_ANSWER',

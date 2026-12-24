@@ -534,6 +534,74 @@ export class ExecutionQueueService {
   }
 
   /**
+   * Runs one job through the queue and waits for the verdict. This is the ONLY way the API server
+   * executes participant code outside the async endpoints, so WORKER_MODE=remote always keeps
+   * participant code off the API server.
+   *
+   * A busy queue is never reported as a wrong answer: we wait and retry until maxWaitMs, then throw.
+   */
+  async runAndWait(payload: ExecutionJobPayload, maxWaitMs = 40_000): Promise<ExecutionResult> {
+    const deadline = Date.now() + maxWaitMs;
+    let lastError: any = null;
+
+    while (Date.now() < deadline) {
+      try {
+        const { completion } = this.enqueue({
+          ...payload,
+          metadata: { ...payload.metadata, noQueueTimeout: true },
+        });
+        let timer: NodeJS.Timeout | undefined;
+        const record = await Promise.race([
+          completion,
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
+          }),
+        ]);
+        clearTimeout(timer);
+        if (record?.result) return record.result;
+        if (record?.errorCode === 'EXECUTION_WALL_TIMEOUT') {
+          return {
+            overallStatus: 'TIME_LIMIT_EXCEEDED',
+            score: 0,
+            totalScore: payload.testCases.reduce((acc, t) => acc + t.weight, 0),
+            runtimeMs: payload.timeLimitMs,
+            memoryKb: 0,
+            passedTests: 0,
+            totalTests: payload.testCases.length,
+            testResults: [],
+          };
+        }
+        lastError = Object.assign(new Error(record?.error || 'The judge is busy. Please try again in a moment.'), {
+          code: record?.errorCode || 'EXECUTION_QUEUE_TIMEOUT',
+        });
+      } catch (err: any) {
+        lastError = err;
+        if (err?.code === 'EXECUTION_SERVICE_SHUTTING_DOWN') break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+
+    lastError.statusCode = 503;
+    throw lastError;
+  }
+
+  /** Number of official submissions still waiting for a verdict in the given rounds */
+  countPendingSubmissions(roundIds: string[]): number {
+    let count = 0;
+    for (const { record } of this.jobs.values()) {
+      if (
+        record.mode === 'SUBMIT' &&
+        record.roundId &&
+        roundIds.includes(record.roundId) &&
+        ['QUEUED', 'COMPILING', 'EXECUTING'].includes(record.status)
+      ) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /**
    * Owner-scoped job status lookup. Throws 403 if a different non-admin participant queries the job.
    */
   getJobForUser(jobId: string, requesterId: string, requesterRole?: string): ExecutionJobPublicView | null {
@@ -606,7 +674,7 @@ export class ExecutionQueueService {
 
       const now = Date.now();
       // Check queue wait timeout before assigning to worker
-      if (now - entry.record.createdAt > this.config.queueTimeoutMs) {
+      if (!entry.payload.metadata?.noQueueTimeout && now - entry.record.createdAt > this.config.queueTimeoutMs) {
         this.finalizeEntry(entry, 'TIMED_OUT', {
           error: 'Timed out waiting for an available execution worker. Please retry.',
           errorCode: 'EXECUTION_QUEUE_TIMEOUT',
@@ -758,7 +826,7 @@ export class ExecutionQueueService {
         this.pendingQueue.splice(i, 1);
         continue;
       }
-      if (now - entry.record.createdAt > this.config.queueTimeoutMs) {
+      if (!entry.payload.metadata?.noQueueTimeout && now - entry.record.createdAt > this.config.queueTimeoutMs) {
         this.pendingQueue.splice(i, 1);
         this.finalizeEntry(entry, 'TIMED_OUT', {
           error: 'Timed out waiting for an available execution worker. Please retry.',

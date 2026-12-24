@@ -12,7 +12,8 @@
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:seed": "tsx prisma/seed.ts",
-    "db:seed-questions": "tsx scripts/seed-production-questions.ts",
+    "setup": "node dist/cli/setup.js",
+    "setup:dev": "tsx src/cli/setup.ts",
     "prisma:studio": "prisma studio",
     "test": "vitest run"
   },

@@ -11,6 +11,8 @@ router.use(requireRole([Role.ADMIN]));
 
 router.get('/dashboard', AdminController.getDashboardMetrics);
 router.get('/participants', AdminController.getParticipants);
+router.post('/participants/:id/rounds/:roundId/unlock', AdminController.unlockRound);
+router.post('/participants/:id/disqualify', AdminController.setDisqualified);
 router.get('/questions', AdminController.getQuestions);
 router.post('/questions', AdminController.createQuestion);
 router.post('/questions/seed-template', AdminController.seedRoundTemplate);

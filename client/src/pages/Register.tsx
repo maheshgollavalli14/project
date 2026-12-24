@@ -89,12 +89,9 @@ export const Register: React.FC = () => {
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>
-            <strong>Testing & Evaluation Window Active:</strong> Free instant registration enabled for all participants.
+            Register here to take part. Any entry fee is collected by the organisers at the registration desk.
           </span>
         </div>
-        <span className="hidden sm:inline-block px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 uppercase font-bold">
-          Free Entry
-        </span>
       </div>
 
       <GlassCard className="p-8 border border-purple-500/25">
@@ -205,7 +202,7 @@ export const Register: React.FC = () => {
             <div>
               <h2 className="text-3xl font-extrabold text-white">Registration Successful!</h2>
               <p className="text-xs text-emerald-400 font-mono mt-1">
-                ✓ Free Entry Confirmed — You are officially enrolled in CODEBREAK 2026
+                ✓ You are registered for CODEBREAK 2026
               </p>
             </div>
 

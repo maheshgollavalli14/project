@@ -109,40 +109,70 @@ export class ScoringService {
   }
 
   /**
-   * Get leaderboard rankings based on configurable tie-breaking
+   * One row per participant, with points, solved count and penalty ADDED across the given rounds.
+   * Disqualified (inactive) accounts are left out.
    */
-  static async getLeaderboard(contestId: string, roundId?: string) {
+  static async getTotals(contestId: string, roundIds?: string[]) {
     const scores = await prisma.score.findMany({
       where: {
         contestId,
-        ...(roundId ? { roundId } : {}),
+        ...(roundIds ? { roundId: { in: roundIds } } : {}),
+        user: { isActive: true, role: 'PARTICIPANT' },
       },
-      include: {
-        user: {
-          include: {
-            profile: true,
-          },
-        },
-      },
-      // Tie-breaking order: 1. Total points (DESC), 2. Solved count (DESC), 3. Penalty seconds (ASC)
-      orderBy: [
-        { points: 'desc' },
-        { solvedCount: 'desc' },
-        { penaltySeconds: 'asc' },
-      ],
+      include: { user: { select: { profile: true } } },
     });
 
-    return scores.map((s, index) => ({
+    const totals = new Map<
+      string,
+      {
+        userId: string;
+        name: string;
+        code: string;
+        college: string;
+        points: number;
+        solvedCount: number;
+        penaltySeconds: number;
+        isQualified: boolean;
+      }
+    >();
+    for (const s of scores) {
+      const t = totals.get(s.userId) || {
+        userId: s.userId,
+        name: s.user.profile?.fullName || 'Anonymous',
+        code: s.user.profile?.participantId || 'IND',
+        college: s.user.profile?.college || 'College',
+        points: 0,
+        solvedCount: 0,
+        penaltySeconds: 0,
+        isQualified: false,
+      };
+      t.points += s.points;
+      t.solvedCount += s.solvedCount;
+      t.penaltySeconds += s.penaltySeconds;
+      t.isQualified = t.isQualified || s.isQualified;
+      totals.set(s.userId, t);
+    }
+
+    // Tie-breaking order: 1. Total points (DESC), 2. Solved count (DESC), 3. Penalty seconds (ASC)
+    return [...totals.values()].sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.solvedCount - a.solvedCount ||
+        a.penaltySeconds - b.penaltySeconds ||
+        a.code.localeCompare(b.code)
+    );
+  }
+
+  /**
+   * Leaderboard for one round, or the overall standings when no round is given
+   */
+  static async getLeaderboard(contestId: string, roundId?: string) {
+    const totals = await this.getTotals(contestId, roundId ? [roundId] : undefined);
+    return totals.map(({ userId, ...t }, index) => ({
       rank: index + 1,
-      id: s.userId,
-      name: s.user?.profile?.fullName || 'Anonymous',
-      code: s.user?.profile?.participantId || 'IND',
-      college: s.user?.profile?.college || 'College',
-      type: 'INDIVIDUAL',
-      solvedCount: s.solvedCount,
-      points: s.points,
-      penaltySeconds: s.penaltySeconds,
-      isQualified: s.isQualified,
+      id: userId,
+      type: 'INDIVIDUAL' as const,
+      ...t,
     }));
   }
 }

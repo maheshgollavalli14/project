@@ -64,6 +64,22 @@ const violationSchema = z.object({
   metadata: z.record(z.any()).optional(),
 });
 
+/** Violations in this round since the start, or since an admin last unlocked it */
+async function countStrikes(userId: string, roundId: string, type: ViolationType): Promise<number> {
+  const progress = await prisma.participantRoundProgress.findUnique({
+    where: { userId_roundId: { userId, roundId } },
+    select: { strikesResetAt: true },
+  });
+  return prisma.violation.count({
+    where: {
+      userId,
+      roundId,
+      type,
+      ...(progress?.strikesResetAt ? { createdAt: { gt: progress.strikesResetAt } } : {}),
+    },
+  });
+}
+
 export class ViolationController {
   private static isTimedViolation(type: string): type is ViolationTimerKind {
     return type === 'FULLSCREEN_EXIT' || type === 'TAB_SWITCH';
@@ -89,13 +105,7 @@ export class ViolationController {
         });
 
         if (progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED') {
-          const strikeCount = await prisma.violation.count({
-            where: {
-              userId,
-              roundId: validated.roundId,
-              type: timedKind,
-            },
-          });
+          const strikeCount = await countStrikes(userId, validated.roundId, timedKind);
 
           res.status(200).json({
             success: true,
@@ -127,13 +137,7 @@ export class ViolationController {
         });
 
         if (recentEvent) {
-          const strikeCount = await prisma.violation.count({
-            where: {
-              userId,
-              roundId: validated.roundId,
-              type: timedKind,
-            },
-          });
+          const strikeCount = await countStrikes(userId, validated.roundId, timedKind);
 
           let timerInfo: { deadline?: string; remainingSeconds?: number } = {};
           if (strikeCount < 3) {
@@ -186,13 +190,7 @@ export class ViolationController {
         case 'FULLSCREEN_EXIT':
         case 'TAB_SWITCH': {
           const previousStrikes = validated.roundId
-            ? await prisma.violation.count({
-                where: {
-                  userId,
-                  roundId: validated.roundId,
-                  type: validated.type,
-                },
-              })
+            ? await countStrikes(userId, validated.roundId, validated.type)
             : 0;
           severity = previousStrikes >= 2 ? 'CRITICAL' : previousStrikes === 1 ? 'HIGH' : 'MEDIUM';
           break;
@@ -244,13 +242,7 @@ export class ViolationController {
         const timedKind = validated.type;
         const spec = TIMED_VIOLATION_SPEC[timedKind];
 
-        timedStrikeCount = await prisma.violation.count({
-          where: {
-            userId,
-            roundId: validated.roundId,
-            type: timedKind,
-          },
-        });
+        timedStrikeCount = await countStrikes(userId, validated.roundId, timedKind);
 
         if (timedKind === 'FULLSCREEN_EXIT') {
           fullscreenExitCount = timedStrikeCount;
@@ -398,13 +390,7 @@ export class ViolationController {
 
       const result = await FullscreenTimerService.resolveFullscreen(userId, roundId);
 
-      const fullscreenExitCount = await prisma.violation.count({
-        where: {
-          userId,
-          roundId,
-          type: 'FULLSCREEN_EXIT',
-        },
-      });
+      const fullscreenExitCount = await countStrikes(userId, roundId, 'FULLSCREEN_EXIT');
 
       res.status(result.resumed ? 200 : 403).json({
         success: result.resumed,
@@ -461,9 +447,7 @@ export class ViolationController {
       }
 
       const result = await FullscreenTimerService.resolveTabReturn(userId, roundId);
-      const tabSwitchCount = await prisma.violation.count({
-        where: { userId, roundId, type: 'TAB_SWITCH' },
-      });
+      const tabSwitchCount = await countStrikes(userId, roundId, 'TAB_SWITCH');
 
       res.status(result.resumed ? 200 : 403).json({
         success: result.resumed,
@@ -524,8 +508,8 @@ export class ViolationController {
           where: { userId_roundId: { userId, roundId } },
           select: { status: true },
         }),
-        prisma.violation.count({ where: { userId, roundId, type: 'FULLSCREEN_EXIT' } }),
-        prisma.violation.count({ where: { userId, roundId, type: 'TAB_SWITCH' } }),
+        countStrikes(userId, roundId, 'FULLSCREEN_EXIT'),
+        countStrikes(userId, roundId, 'TAB_SWITCH'),
       ]);
 
       const isLocked = progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED';

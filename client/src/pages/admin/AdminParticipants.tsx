@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../../services/api.js';
 import { GlassCard } from '../../components/ui/GlassCard.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
-import { Search, UserCheck, AlertTriangle, FileCode } from 'lucide-react';
+import { Search, AlertTriangle, LockOpen, UserX, UserCheck } from 'lucide-react';
 
 export const AdminParticipants: React.FC = () => {
   const [participants, setParticipants] = useState<any[]>([]);
@@ -23,6 +23,37 @@ export const AdminParticipants: React.FC = () => {
     }
   };
 
+  const act = async (question: string, url: string, body?: any) => {
+    if (!window.confirm(question)) return;
+    try {
+      const res = await api.post(url, body);
+      alert(res.message);
+      await fetchParticipants();
+    } catch (err: any) {
+      alert(err.message || 'That did not work. Please try again.');
+    }
+  };
+
+  const nameOf = (p: any) => p.profile?.fullName || p.email;
+
+  const unlock = (p: any, progress: any) =>
+    act(
+      `Unlock Round ${progress.round.roundNumber} for ${nameOf(p)}?\n\nTheir saved code stays, and their warnings go back to zero.`,
+      `/api/admin/participants/${p.id}/rounds/${progress.roundId}/unlock`
+    );
+
+  const setDisqualified = (p: any, disqualified: boolean) => {
+    const reason = disqualified ? window.prompt(`Reason for disqualifying ${nameOf(p)}? (kept in the audit log)`) : '';
+    if (reason === null) return;
+    return act(
+      disqualified
+        ? `Disqualify ${nameOf(p)}?\n\nThey are signed out now and removed from every ranking. You can reinstate them later.`
+        : `Reinstate ${nameOf(p)}?`,
+      `/api/admin/participants/${p.id}/disqualify`,
+      { disqualified, ...(reason ? { reason } : {}) }
+    );
+  };
+
   useEffect(() => {
     fetchParticipants();
   }, [search]);
@@ -33,7 +64,7 @@ export const AdminParticipants: React.FC = () => {
         <div>
           <h1 className="text-2xl font-black text-white">Participant Registry</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Search, filter, and inspect enrolled participants and violations.
+            Search participants, unlock a round after an accidental lock, or disqualify someone.
           </p>
         </div>
 
@@ -59,9 +90,9 @@ export const AdminParticipants: React.FC = () => {
                 <th className="py-3.5 px-6">Full Name</th>
                 <th className="py-3.5 px-6">College</th>
                 <th className="py-3.5 px-6">Email & Phone</th>
-                <th className="py-3.5 px-6">Track</th>
                 <th className="py-3.5 px-6 text-center">Submissions</th>
                 <th className="py-3.5 px-6 text-center">Violations</th>
+                <th className="py-3.5 px-6">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-purple-500/10">
@@ -85,6 +116,7 @@ export const AdminParticipants: React.FC = () => {
                     </td>
                     <td className="py-4 px-6 font-semibold text-white">
                       {p.profile?.fullName || 'Anonymous'}
+                      {!p.isActive && <div className="text-[10px] font-mono text-rose-400">DISQUALIFIED</div>}
                     </td>
                     <td className="py-4 px-6 text-slate-300">
                       {p.profile?.college || 'College'}
@@ -92,11 +124,6 @@ export const AdminParticipants: React.FC = () => {
                     <td className="py-4 px-6">
                       <div className="text-slate-300">{p.email}</div>
                       <div className="text-[10px] font-mono text-slate-500">{p.profile?.phone}</div>
-                    </td>
-                    <td className="py-4 px-6">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-purple-900/30 text-purple-300 border border-purple-500/30">
-                        INDIVIDUAL
-                      </span>
                     </td>
                     <td className="py-4 px-6 text-center font-mono text-slate-300">
                       {p._count?.submissions || 0}
@@ -110,6 +137,34 @@ export const AdminParticipants: React.FC = () => {
                       ) : (
                         <span className="text-slate-500 font-mono">0</span>
                       )}
+                    </td>
+                    <td className="py-4 px-6">
+                      <div className="flex flex-wrap gap-2">
+                        {p.isActive &&
+                          (p.roundProgress || [])
+                            .filter((r: any) => r.round.status === 'ACTIVE' && ['SUBMITTED', 'LOCKED'].includes(r.status))
+                            .map((r: any) => (
+                              <button
+                                key={r.roundId}
+                                onClick={() => unlock(p, r)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 text-emerald-300 hover:bg-emerald-950/50 whitespace-nowrap"
+                              >
+                                <LockOpen className="w-3 h-3" />
+                                Unlock Round {r.round.roundNumber}
+                              </button>
+                            ))}
+                        <button
+                          onClick={() => setDisqualified(p, p.isActive)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border whitespace-nowrap ${
+                            p.isActive
+                              ? 'border-rose-500/40 text-rose-300 hover:bg-rose-950/50'
+                              : 'border-purple-500/40 text-purple-200 hover:bg-purple-950/50'
+                          }`}
+                        >
+                          {p.isActive ? <UserX className="w-3 h-3" /> : <UserCheck className="w-3 h-3" />}
+                          {p.isActive ? 'Disqualify' : 'Reinstate'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

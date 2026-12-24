@@ -1,6 +1,7 @@
+import crypto from 'crypto';
 import { prisma } from '../config/db.js';
 import { signToken } from '../utils/jwt.js';
-import { Role, PaymentStatus, ViolationType, Severity } from '@prisma/client';
+import { Role, ViolationType, Severity } from '@prisma/client';
 import { z } from 'zod';
 import {
   registerIndividualSchema,
@@ -14,8 +15,29 @@ import { FullscreenTimerService } from './fullscreenTimer.service.js';
 import { disconnectUserSockets } from '../sockets/index.js';
 import { logger } from '../utils/logger.js';
 
-function generateRandomNumber(length = 4): string {
-  return Math.floor(Math.pow(10, length - 1) + Math.random() * (Math.pow(10, length) - Math.pow(10, length - 1) - 1)).toString();
+/** Six random digits, checked against the database so two people never get the same ID */
+async function generateParticipantId(): Promise<string> {
+  for (;;) {
+    const participantId = `CB-IND-${crypto.randomInt(100000, 1000000)}`;
+    const taken = await prisma.profile.findUnique({ where: { participantId }, select: { id: true } });
+    if (!taken) return participantId;
+  }
+}
+
+async function assertRegistrationOpen(): Promise<void> {
+  const [contest, setting] = await Promise.all([
+    prisma.contest.findFirst({
+      where: { status: { in: ['UPCOMING', 'ACTIVE'] } },
+      select: { registrationOpen: true },
+    }),
+    prisma.contestSetting.findUnique({ where: { key: 'REGISTRATION_OPEN' } }),
+  ]);
+  if (contest?.registrationOpen === false || setting?.value === 'false') {
+    const error: any = new Error('Registration is closed. Please speak to the organisers.');
+    error.statusCode = 403;
+    error.code = 'REGISTRATION_CLOSED';
+    throw error;
+  }
 }
 
 export interface ClientMeta {
@@ -45,6 +67,8 @@ async function withUserAuthLock<T>(userId: string, fn: () => Promise<T>): Promis
 
 export class AuthService {
   static async registerIndividual(input: z.infer<typeof registerIndividualSchema>, meta?: ClientMeta) {
+    await assertRegistrationOpen();
+
     const existingUser = await prisma.user.findUnique({
       where: { email: input.email.toLowerCase() },
     });
@@ -57,7 +81,7 @@ export class AuthService {
     }
 
     const passwordHash = await hashPassword(input.password, 10);
-    const participantId = `CB-IND-${generateRandomNumber(4)}`;
+    const participantId = await generateParticipantId();
 
     const { user, session } = await prisma.$transaction(async (tx) => {
       const newUser = await tx.user.create({
@@ -76,23 +100,6 @@ export class AuthService {
         },
         include: { profile: true },
       });
-
-      // Find active contest to get registration fee
-      const activeContest = await tx.contest.findFirst({
-        where: { status: { in: ['UPCOMING', 'ACTIVE'] } },
-      });
-
-      if (input.paymentTransactionId) {
-        await tx.payment.create({
-          data: {
-            userId: newUser.id,
-            amount: activeContest?.registrationFee || 150.0,
-            transactionId: input.paymentTransactionId,
-            status: PaymentStatus.COMPLETED,
-            provider: 'MOCK_GATEWAY',
-          },
-        });
-      }
 
       // Create initial active session for newly registered participant
       const userSession = await tx.userSession.create({

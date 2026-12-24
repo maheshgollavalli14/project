@@ -1,47 +1,32 @@
 # ==========================================
-# CODEBREAK Backend Service Dockerfile
-# Multi-stage production build
+# CODEBREAK API server
+# Starts as root on purpose: each participant program is then run under its own
+# unprivileged user (see src/services/execution/sandbox.ts).
 # ==========================================
-
-FROM node:22-alpine AS builder
-
+FROM node:22-bookworm-slim AS builder
 WORKDIR /app/server
-
-# Install build dependencies
-RUN apk add --no-cache python3 make g++
-
-# Copy root package files (resolves local "file:.." reference) and server package files + prisma schema
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+# Root package files are needed by the local "file:.." reference
 COPY package*.json /app/
 COPY server/package*.json ./
 COPY server/prisma ./prisma/
-
 RUN npm ci
-
-# Copy server source code
 COPY server/ ./
-
-# Generate Prisma Client & compile TypeScript
-RUN npx prisma generate
 RUN npm run build
 
-# --- Production Runtime Stage ---
-FROM node:22-alpine AS runner
-
+FROM node:22-bookworm-slim AS runner
 WORKDIR /app/server
-
-# Install OpenSSL (for Prisma on Alpine) and runtime compilers/interpreters for isolated execution
-RUN apk add --no-cache openssl python3 openjdk21 gcc g++ musl-dev
-
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openssl python3 openjdk-17-jdk-headless gcc g++ libc6-dev util-linux \
+  && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV PORT=5000
-
-# Copy built artifacts and dependencies from builder
 COPY --from=builder /app/package*.json /app/
 COPY --from=builder /app/server/node_modules ./node_modules
 COPY --from=builder /app/server/package*.json ./
 COPY --from=builder /app/server/dist ./dist
 COPY --from=builder /app/server/prisma ./prisma
-
+# The question bank and its answers live here: participant programs must not read it
+RUN chmod 700 /app
 EXPOSE 5000
-
 CMD ["node", "dist/app.js"]
