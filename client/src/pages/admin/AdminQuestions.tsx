@@ -244,6 +244,7 @@ export const AdminQuestions: React.FC = () => {
           ],
       testCases: Array.isArray(q.testCases) && q.testCases.length > 0
         ? q.testCases.map((tc: any) => ({
+            ...(tc.isLarge ? { id: tc.id, isLarge: true } : {}),
             input: tc.input || '',
             expectedOutput: tc.expectedOutput || '',
             isPublic: Boolean(tc.isPublic),
@@ -356,7 +357,8 @@ export const AdminQuestions: React.FC = () => {
       if (['OPTIMIZATION', 'CODING', 'DEBUGGING', 'JUMBLED'].includes(formData.type)) {
         const validCases = formData.testCases
           .filter((tc) => tc.input.trim().length > 0 || tc.expectedOutput.trim().length > 0)
-          .map((tc) => ({
+          .map((tc: any) => ({
+            ...(tc.isLarge ? { id: tc.id, isLarge: true } : {}),
             input: tc.input,
             expectedOutput: tc.expectedOutput,
             isPublic: Boolean(tc.isPublic),
@@ -1130,6 +1132,7 @@ export const AdminQuestions: React.FC = () => {
                           <textarea
                             rows={2}
                             value={tc.input}
+                            readOnly={Boolean((tc as any).isLarge)}
                             onChange={(e) => {
                               const updated = [...formData.testCases];
                               updated[idx].input = e.target.value;
@@ -1141,6 +1144,7 @@ export const AdminQuestions: React.FC = () => {
                           <textarea
                             rows={2}
                             value={tc.expectedOutput}
+                            readOnly={Boolean((tc as any).isLarge)}
                             onChange={(e) => {
                               const updated = [...formData.testCases];
                               updated[idx].expectedOutput = e.target.value;

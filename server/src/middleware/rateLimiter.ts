@@ -92,7 +92,11 @@ export const generalLimiter = rateLimit({
   legacyHeaders: false,
   validate: { trustProxy: false, xForwardedForHeader: false },
   keyGenerator: getParticipantOrIpKey,
-  skip: (req) => req.path === '/health' || req.path === '/',
+  skip: (req) =>
+    req.path === '/health' ||
+    req.path === '/' ||
+    // Judge workers poll several times a second and have their own shared-secret check
+    req.path.startsWith('/internal/worker/'),
   message: {
     success: false,
     message: 'Too many requests. Please try again later.',

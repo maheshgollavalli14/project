@@ -180,7 +180,7 @@ describe('CODEBREAK Round 2 Multi-Language Optimization Suite', () => {
         difficulty: Difficulty.EASY,
         points: 30,
         allowedLanguages: 'python,cpp,java,c',
-        initialCode: 'a,b=map(int,input().split())\nprint(a+b)',
+        initialCode: 'a,b=map(int,input().split())\nprint(a-b)',
         testCases: { create: [{ input: '3 4', expectedOutput: '7', isPublic: true }] },
       },
     });

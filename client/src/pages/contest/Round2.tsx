@@ -1,5 +1,9 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { api } from '../../services/api.js';
+import { runOnJudge } from '../../services/judge.js';
+import { useRoundTimeUp } from '../../services/useRoundTimeUp.js';
+import { ProblemText } from '../../components/ProblemText.js';
+import { JudgeStatus } from '../../components/JudgeStatus.js';
 import { useContestSocket } from '../../services/socket.js';
 import { useContestStore } from '../../stores/contestStore.js';
 import { Question, ContestRound, OptimizationHint } from '../../types/index.js';
@@ -86,6 +90,8 @@ export const Round2: React.FC = () => {
 
   const [isSaving, setIsSaving] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [judgeStatus, setJudgeStatus] = useState<string | null>(null);
+  const [timeIsUp, setTimeIsUp] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [unlockingHintOrder, setUnlockingHintOrder] = useState<number | null>(null);
   const [runResults, setRunResults] = useState<any>(null);
@@ -259,6 +265,14 @@ export const Round2: React.FC = () => {
     setTimeout(() => navigate('/dashboard'), 2500);
   }, [navigate]);
 
+  // When the clock hits zero, save the last edits; the server then grades all saved work
+  useRoundTimeUp(round?.id, async () => {
+    await handleBeforeFullscreenExit();
+    setTimeIsUp(true);
+    setSubmissionComplete(true);
+    setTimeout(() => navigate('/dashboard'), 5000);
+  });
+
   const handleLanguageSwitch = async (nextLang: string) => {
     if (!currentQ || isQuestionLocked) return;
     if (!allowedLangs.includes(nextLang) || nextLang === currentLanguage) return;
@@ -355,10 +369,10 @@ export const Round2: React.FC = () => {
     setSubmissionFeedback(null);
     try {
       await persistDraftNow(currentQ, lang, editorCode, isMarked).catch(() => {});
-      const res = await api.post(`/api/questions/${currentQ.id}/run`, {
+      const res = await runOnJudge(currentQ.id, 'run', {
         language: lang,
         code: editorCode,
-      });
+      }, setJudgeStatus);
       if (res.success && res.data) {
         setRunResults(res.data);
       }
@@ -375,10 +389,10 @@ export const Round2: React.FC = () => {
     setSubmissionFeedback(null);
     try {
       await persistDraftNow(currentQ, lang, editorCode, isMarked, true).catch(() => {});
-      const res = await api.post(`/api/questions/${currentQ.id}/submit`, {
+      const res = await runOnJudge(currentQ.id, 'submit', {
         language: lang,
         code: editorCode,
-      });
+      }, setJudgeStatus);
       if (res.success) {
         setQuestions((prev) =>
           prev.map((q) =>
@@ -461,10 +475,12 @@ export const Round2: React.FC = () => {
               Submission Confirmed
             </span>
             <h2 className="text-2xl font-black text-white">
-              Round 2 Submitted Successfully
+              {timeIsUp ? "Time's up. Your work is saved" : 'Round 2 Submitted Successfully'}
             </h2>
             <p className="text-sm font-medium text-slate-200">
-              This round is now locked and cannot be reopened.
+              {timeIsUp
+                ? 'Everything you saved is being graded now. You do not need to do anything.'
+                : 'This round is now locked and cannot be reopened.'}
             </p>
             <p className="text-xs text-slate-400 pt-2">
               Redirecting you to the dashboard...
@@ -541,6 +557,7 @@ export const Round2: React.FC = () => {
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+      <JudgeStatus text={judgeStatus} />
       {round && (
         <AntiCheatGuard
           contestId={round.contestId}
@@ -680,7 +697,7 @@ export const Round2: React.FC = () => {
 
               {/* Problem Description */}
               <div className="space-y-3 text-xs text-slate-200 leading-relaxed whitespace-pre-wrap select-none">
-                <div>{currentQ.description}</div>
+                <div><ProblemText text={currentQ.description} /></div>
 
                 {currentQ.inputFormat && (
                   <div className="p-3 rounded-xl bg-[#101228] border border-purple-500/15 space-y-1">

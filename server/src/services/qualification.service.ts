@@ -1,12 +1,12 @@
 import { prisma } from '../config/db.js';
 import { logger } from '../utils/logger.js';
+import { ScoringService } from './scoring.service.js';
 
 export class QualificationService {
   /**
    * Run qualification engine for Round 1 & Round 2 combined
    */
   static async calculateQualification(contestId: string, cutoffCount: number, actorEmail: string) {
-    // Aggregate scores across completed rounds
     const rounds = await prisma.contestRound.findMany({
       where: {
         contestId,
@@ -17,34 +17,18 @@ export class QualificationService {
 
     const roundIds = rounds.map((r) => r.id);
 
-    // Fetch individual scores
-    const individualScores = await prisma.score.findMany({
-      where: {
-        contestId,
-        roundId: { in: roundIds },
-      },
-      include: {
-        user: { include: { profile: true } },
-      },
-      orderBy: [
-        { points: 'desc' },
-        { solvedCount: 'desc' },
-        { penaltySeconds: 'asc' },
-      ],
-    });
-
-    const updatedIndividuals: string[] = [];
+    // One combined Round 1 + Round 2 total per participant
+    const totals = await ScoringService.getTotals(contestId, roundIds);
+    const updatedIndividuals = totals.slice(0, cutoffCount).map((t) => t.userId);
 
     await prisma.$transaction(async (tx) => {
-      // Process individuals
-      for (let i = 0; i < individualScores.length; i++) {
-        const s = individualScores[i];
-        const isQualified = i < cutoffCount;
-        await tx.score.update({
-          where: { id: s.id },
-          data: { isQualified, rank: i + 1 },
+      // Clear earlier results first, so running this again never leaves old qualifiers behind
+      await tx.score.updateMany({ where: { contestId }, data: { isQualified: false, rank: null } });
+      for (const [i, t] of totals.entries()) {
+        await tx.score.updateMany({
+          where: { contestId, userId: t.userId, roundId: { in: roundIds } },
+          data: { isQualified: i < cutoffCount, rank: i + 1 },
         });
-        if (isQualified) updatedIndividuals.push(s.userId);
       }
 
       // Update contest qualification cutoff setting
@@ -67,7 +51,7 @@ export class QualificationService {
           }),
         },
       });
-    });
+    }, { timeout: 30000 });
 
     logger.contest('Qualification calculation published', 'QualificationService', {
       contestId,

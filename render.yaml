@@ -1,12 +1,14 @@
 services:
   - type: web
     name: codebreak-backend
-    runtime: node
+    # Docker is required: only there can participant code be isolated from the server's secrets
+    runtime: docker
+    dockerfilePath: ./docker/Dockerfile.server
+    dockerContext: .
+    # The free plan sleeps when idle and has 512 MB of memory: fine for a demo, NOT for the event
     plan: free
     region: oregon
     branch: main
-    buildCommand: npm run build:render
-    startCommand: npm run start:render
     healthCheckPath: /health
     autoDeploy: true
     envVars:
@@ -26,14 +28,6 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: SESSION_SECRET
-        generateValue: true
-      - key: PAYMENT_GATEWAY
-        value: mock
-      - key: EXECUTION_TIMEOUT_MS
-        value: "3000"
-      - key: MAX_MEMORY_MB
-        value: "128"
       - key: ADMIN_EMAIL
         value: admin@codebreak.dev
       - key: ADMIN_NAME

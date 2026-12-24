@@ -16,6 +16,18 @@ export interface VerifyPaymentParams {
   signature?: string;
 }
 
+function paymentsOff() {
+  const error: any = new Error('Online payment is not available. Please pay at the registration desk.');
+  error.statusCode = 503;
+  error.code = 'PAYMENTS_DISABLED';
+  return error;
+}
+
+/** The mock gateway accepts anything, so it must never record a payment at a real event */
+function assertMockAllowed() {
+  if (env.NODE_ENV === 'production') throw paymentsOff();
+}
+
 export class PaymentService {
   /**
    * Initialize a payment order
@@ -25,16 +37,11 @@ export class PaymentService {
 
     // If Razorpay gateway is active and configured
     if (env.PAYMENT_GATEWAY === 'razorpay' && env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET) {
-      // In production with Razorpay credentials, create order via Razorpay SDK / API
-      return {
-        provider: 'RAZORPAY',
-        transactionId,
-        orderId: `order_${transactionId}`,
-        amount: params.amount,
-        currency: params.currency || 'INR',
-        keyId: env.RAZORPAY_KEY_ID, // Only public key passed to frontend
-      };
+      // A real order must come from Razorpay's Orders API, which has not been integrated yet
+      throw paymentsOff();
     }
+
+    assertMockAllowed();
 
     // Default Mock Gateway for fast local and test development
     return {
@@ -53,14 +60,16 @@ export class PaymentService {
   static async verifyPayment(params: VerifyPaymentParams, userId: string) {
     let isValid = false;
 
-    if (env.PAYMENT_GATEWAY === 'razorpay' && env.RAZORPAY_KEY_SECRET && params.orderId && params.signature) {
+    if (env.PAYMENT_GATEWAY === 'razorpay') {
+      if (!env.RAZORPAY_KEY_SECRET) throw paymentsOff();
       const generatedSignature = crypto
         .createHmac('sha256', env.RAZORPAY_KEY_SECRET)
         .update(`${params.orderId}|${params.transactionId}`)
         .digest('hex');
 
-      isValid = generatedSignature === params.signature;
+      isValid = Boolean(params.orderId && params.transactionId) && generatedSignature === params.signature;
     } else {
+      assertMockAllowed();
       // Mock gateway always succeeds if transactionId exists
       isValid = Boolean(params.transactionId);
     }

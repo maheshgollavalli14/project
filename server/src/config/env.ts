@@ -26,7 +26,7 @@ const envSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional(),
   EXECUTION_TIMEOUT_MS: z.coerce.number().default(3000),
   COMPILE_TIMEOUT_MS: z.coerce.number().default(15000),
-  QUEUE_TIMEOUT_MS: z.coerce.number().default(45000),
+  QUEUE_TIMEOUT_MS: z.coerce.number().default(180000),
   MAX_MEMORY_MB: z.coerce.number().default(128),
   MAX_CPU_LIMIT: z.coerce.number().default(1.0),
   MAX_CONCURRENT_EXECUTIONS: z.coerce.number().optional(),
@@ -37,7 +37,7 @@ const envSchema = z.object({
   WORKER_MODE: z.enum(['embedded', 'remote']).default('embedded'),
   WORKER_SHARED_SECRET: z.string().optional(),
   ADMIN_EMAIL: z.string().default('admin@codebreak.dev'),
-  ADMIN_PASSWORD: z.string().default('Admin@CodeBreak2026'),
+  ADMIN_PASSWORD: z.string().optional(), // only read by `npm run setup`
   ADMIN_NAME: z.string().default('Contest Director'),
 });
 

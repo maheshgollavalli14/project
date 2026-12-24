@@ -7,7 +7,6 @@ export const registerIndividualSchema = z.object({
   phone: z.string().min(6, 'Phone must be at least 6 digits'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
   confirmPassword: z.string(),
-  paymentTransactionId: z.string().optional(),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords do not match",
   path: ["confirmPassword"],

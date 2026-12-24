@@ -135,7 +135,7 @@ export class OptimizationEvaluatorService {
       // Partial correctness ONLY if some tests passed; NEVER award efficiency bonus to non-ACCEPTED code
       const partialCorrectness =
         totalTests > 0 && passedTests > 0 && optimizationStatus !== 'OPTIMIZATION_NOT_SATISFIED'
-          ? Math.round((passedTests / totalTests) * correctnessPool)
+          ? Math.round((execution.totalScore > 0 ? execution.score / execution.totalScore : passedTests / totalTests) * correctnessPool)
           : 0;
       const finalScore = Math.max(0, Math.min(maxPoints, partialCorrectness - safePenalty));
 

@@ -1,5 +1,6 @@
 import { prisma } from '../config/db.js';
-import { IsolatedRunner } from './execution/isolatedRunner.js';
+import { executionQueueService } from './execution/executionQueue.service.js';
+import { isUnmodifiedStarter } from '../utils/starterCode.js';
 import { ScoringService } from './scoring.service.js';
 import { OptimizationEvaluatorService } from './optimizationEvaluator.service.js';
 import { extractStarterCodes, normalizeLanguage, parseAllowedLanguages } from '../utils/optimizationLanguages.js';
@@ -11,14 +12,24 @@ export type FinalizationReason =
   | 'AUTOMATIC_FULLSCREEN_VIOLATION'
   | 'AUTOMATIC_TAB_SWITCH_VIOLATION'
   | 'AUTOMATIC_DEVICE_TRANSFER'
+  | 'AUTOMATIC_TIME_EXPIRED'
   | 'MANUAL_FINAL_SUBMISSION';
 
 const FINALIZATION_ACTION_MAP: Record<FinalizationReason, string> = {
   AUTOMATIC_FULLSCREEN_VIOLATION: 'AUTO_SUBMIT_FULLSCREEN_VIOLATION',
   AUTOMATIC_TAB_SWITCH_VIOLATION: 'AUTO_SUBMIT_TAB_SWITCH_VIOLATION',
   AUTOMATIC_DEVICE_TRANSFER: 'AUTO_SUBMIT_DEVICE_TRANSFER',
+  AUTOMATIC_TIME_EXPIRED: 'AUTO_SUBMIT_TIME_EXPIRED',
   MANUAL_FINAL_SUBMISSION: 'FINAL_ROUND_SUBMISSION',
 };
+
+/** Long, because a whole class can be waiting for a verdict when a round ends */
+const GRADING_WAIT_MS = 10 * 60 * 1000;
+
+/** Points earned in proportion to the WEIGHT of the tests passed, as set on the question */
+export function weightedScore(execution: { score: number; totalScore: number }, points: number): number {
+  return execution.totalScore > 0 ? Math.round((execution.score / execution.totalScore) * points) : 0;
+}
 
 export class ContestService {
   private static finalizationLocks = new Map<string, Promise<any>>();
@@ -88,7 +99,11 @@ export class ContestService {
       },
     });
 
-    if (existingProgress?.status === 'SUBMITTED' || existingProgress?.status === 'LOCKED') {
+    // LOCKED means "sealed, grading not finished"; only the round closer may pick it up again
+    if (
+      existingProgress?.status === 'SUBMITTED' ||
+      (existingProgress?.status === 'LOCKED' && reason !== 'AUTOMATIC_TIME_EXPIRED')
+    ) {
       return {
         alreadySubmitted: true,
         status: existingProgress.status,
@@ -97,7 +112,16 @@ export class ContestService {
       };
     }
 
-    // 3. Best-effort evaluation of unsubmitted drafts in SavedCode
+    // 3. Seal the round first so nothing changes while we grade, then grade the saved work.
+    //    If the judge is unreachable the round stays LOCKED and RoundCloserService retries it:
+    //    a server problem must never be recorded as a wrong answer.
+    const sealedAt = existingProgress?.lockedAt || new Date();
+    await prisma.participantRoundProgress.upsert({
+      where: { userId_roundId: { userId, roundId } },
+      update: { status: 'LOCKED', lockedAt: sealedAt },
+      create: { userId, roundId, status: 'LOCKED', startedAt: sealedAt, lockedAt: sealedAt },
+    });
+
     try {
       const [savedCodes, langDrafts, hintUsages, existingSubmissions] = await Promise.all([
         prisma.savedCode.findMany({
@@ -123,10 +147,11 @@ export class ContestService {
             userId,
             roundId,
           },
-          select: { questionId: true },
+          select: { questionId: true, code: true },
         }),
       ]);
       const submittedQuestionIds = new Set(existingSubmissions.map((s) => s.questionId));
+      const submittedCode = new Set(existingSubmissions.map((s) => `${s.questionId}\0${s.code}`));
       const langDraftMap = new Map<string, Record<string, string>>();
       for (const ld of langDrafts) {
         const entry = langDraftMap.get(ld.questionId) || {};
@@ -149,12 +174,13 @@ export class ContestService {
       ]);
 
       for (const qId of candidateQuestionIds) {
-        if (submittedQuestionIds.has(qId)) {
-          continue;
-        }
-
         const question = round.questions.find((q) => q.id === qId);
         if (!question) continue;
+
+        // Coding questions keep the best score, so work improved after the last submit is graded too.
+        // MCQ and optimization answers are final once submitted.
+        const keepsBestScore = ['CODING', 'DEBUGGING', 'JUMBLED'].includes(question.type);
+        if (submittedQuestionIds.has(qId) && !keepsBestScore) continue;
 
         const draft = draftByQuestion.get(qId);
         const qLangDrafts = langDraftMap.get(qId) || {};
@@ -175,6 +201,8 @@ export class ContestService {
         const hasCode = Boolean(effectiveCode && effectiveCode.trim().length > 0);
 
         if (!hasOption && !hasCode) continue;
+        if (submittedCode.has(`${qId}\0${effectiveCode}`)) continue;
+        if (question.type !== 'MCQ' && isUnmodifiedStarter(question, activeLang, effectiveCode)) continue;
 
         const normalize = (str?: string | null) => (str || '').replace(/\r\n/g, '\n').trim();
         if (question.type === 'OPTIMIZATION') {
@@ -237,13 +265,21 @@ export class ContestService {
             passedCount = 0;
           }
         } else if (question.type === 'OPTIMIZATION' && effectiveCode) {
-          try {
-            const execution = await IsolatedRunner.executeCode(
-              activeLang,
-              effectiveCode,
-              question.testCases,
-              question.timeLimitMs,
-              question.memoryLimitMb
+          {
+            const execution = await executionQueueService.runAndWait(
+              {
+                userId,
+                userRole: 'PARTICIPANT',
+                questionId: question.id,
+                roundId,
+                mode: 'SUBMIT',
+                language: activeLang,
+                code: effectiveCode,
+                testCases: question.testCases,
+                timeLimitMs: question.timeLimitMs,
+                memoryLimitMb: question.memoryLimitMb,
+              },
+              GRADING_WAIT_MS
             );
             const hInfo = hintUsageMap.get(question.id) || { penalty: 0, count: 0 };
             const inputSizes = new Map<string, number | null>(
@@ -266,25 +302,30 @@ export class ContestService {
             status = evaluated.status;
             earnedScore = evaluated.finalScore;
             hintPenalty = evaluated.hintPenaltyApplied;
-            evaluationMetadata = evaluated.metadata;
+            evaluationMetadata = { ...evaluated.metadata, autoSubmitted: true };
             passedCount = execution.passedTests;
             totalCount = execution.totalTests;
             runtimeMs = execution.runtimeMs;
             memoryKb = execution.memoryKb;
             errorOutput = execution.compilerError || null;
-          } catch (err: any) {
-            status = 'RUNTIME_ERROR';
-            errorOutput = err.message || 'Execution failed';
           }
         } else if (effectiveCode) {
           // Coding or debugging question
-          try {
-            const execution = await IsolatedRunner.executeCode(
-              draft?.language || 'python',
-              effectiveCode,
-              question.testCases,
-              question.timeLimitMs,
-              question.memoryLimitMb
+          {
+            const execution = await executionQueueService.runAndWait(
+              {
+                userId,
+                userRole: 'PARTICIPANT',
+                questionId: question.id,
+                roundId,
+                mode: 'SUBMIT',
+                language: draft?.language || 'python',
+                code: effectiveCode,
+                testCases: question.testCases,
+                timeLimitMs: question.timeLimitMs,
+                memoryLimitMb: question.memoryLimitMb,
+              },
+              GRADING_WAIT_MS
             );
             status = execution.overallStatus;
             passedCount = execution.passedTests;
@@ -293,11 +334,8 @@ export class ContestService {
             memoryKb = execution.memoryKb;
             errorOutput = execution.compilerError || null;
             if (totalCount > 0) {
-              earnedScore = Math.round((passedCount / totalCount) * question.points);
+              earnedScore = weightedScore(execution, question.points);
             }
-          } catch (err: any) {
-            status = 'RUNTIME_ERROR';
-            errorOutput = err.message || 'Execution failed';
           }
         }
 
@@ -324,11 +362,12 @@ export class ContestService {
       // Update total round score on leaderboard
       await ScoringService.updateRoundScore(targetContestId, roundId, userId);
     } catch (saveErr) {
-      logger.error('Failed to auto-evaluate drafts during finalization', 'ContestService', {
+      logger.error('Grading postponed; round stays locked and will be retried', 'ContestService', {
         userId,
         roundId,
         error: String(saveErr),
       });
+      return { alreadySubmitted: false, status: 'LOCKED' as const, lockedAt: sealedAt, submittedAt: null };
     }
 
     // 4. Mark ParticipantRoundProgress as SUBMITTED & locked
@@ -343,7 +382,7 @@ export class ContestService {
       update: {
         status: 'SUBMITTED',
         submittedAt: now,
-        lockedAt: now,
+        lockedAt: sealedAt,
       },
       create: {
         userId,

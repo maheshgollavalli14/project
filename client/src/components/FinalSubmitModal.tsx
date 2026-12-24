@@ -141,7 +141,7 @@ export const FinalSubmitModal: React.FC<FinalSubmitModalProps> = ({
 
         {/* Warning Callout */}
         <div className="p-3.5 rounded-2xl bg-amber-950/30 border border-amber-500/25 text-xs text-amber-200/90 leading-relaxed">
-          <strong>Important:</strong> Clicking <strong>&quot;OK to Submit and Quit&quot;</strong> will finalize your answers for Round {roundNumber}, release active problem locks, and return you to the dashboard. You will not be able to change these answers after submission.
+          <strong>Important:</strong> Clicking <strong>&quot;OK to Submit and Quit&quot;</strong> will finalize your answers for Round {roundNumber} and return you to the dashboard. You will not be able to change these answers after submission.
         </div>
 
         {/* Actions Toolbar */}

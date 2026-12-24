@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Terminal, Shield, Award, Sparkles, Github, Twitter } from 'lucide-react';
+import { Terminal, Shield, Award, Sparkles } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   return (
@@ -21,7 +21,7 @@ export const Footer: React.FC = () => {
               BREAK THE CODE WITHIN YOU. A prestigious one-day college programming contest platform uniting top student coders.
             </p>
             <p className="text-[11px] text-purple-400/80 font-mono">
-              Compete. Collaborate. Code. Conquer.
+              Compete. Code. Conquer.
             </p>
           </div>
 
@@ -58,16 +58,8 @@ export const Footer: React.FC = () => {
               <Shield className="w-3.5 h-3.5 text-purple-400" /> Integrity & Tech
             </h4>
             <p className="text-xs text-slate-400 leading-relaxed mb-3">
-              Protected by server-side authoritative timers, anti-cheat detection, and isolated container execution.
+              Protected by server-side authoritative timers, anti-cheat detection, and isolated code execution.
             </p>
-            <div className="flex items-center gap-3 text-slate-400">
-              <a href="#" className="p-2 bg-purple-950/30 hover:bg-purple-900/40 rounded-lg hover:text-white transition-all">
-                <Github className="w-4 h-4" />
-              </a>
-              <a href="#" className="p-2 bg-purple-950/30 hover:bg-purple-900/40 rounded-lg hover:text-white transition-all">
-                <Twitter className="w-4 h-4" />
-              </a>
-            </div>
           </div>
         </div>
 

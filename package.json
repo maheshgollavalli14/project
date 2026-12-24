@@ -19,7 +19,7 @@
     "start": "npm --prefix server start",
     "start:render": "npm --prefix server start",
     "db:push": "npm --prefix server run prisma:push",
-    "db:seed-questions": "npm --prefix server run db:seed-questions",
+    "setup": "npm --prefix server run setup",
     "test:server": "npm --prefix server test"
   },
   "keywords": [

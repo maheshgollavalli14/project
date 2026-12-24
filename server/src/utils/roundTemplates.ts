@@ -3,35 +3,234 @@
  * - Round 1: 4 Problems with pre-given jumbled / buggy code
  * - Round 2: Multi-Language Optimization Programming Challenges (Python, C, C++, Java)
  * - Round 3: 3 Scenarios with detailed description, constraints & test suites
+ *
+ * Rules: starter code must never pass the tests as it stands, and slow starters in
+ * Round 2 must time out on the performance tests. tests/question_quality.test.ts checks both.
  */
 
-function buildLargeArrayInput(n: number, targetOffset: number): { input: string; expected: string } {
-  const arr = Array.from({ length: n }, (_, i) => i + 1);
-  const target = n + targetOffset;
-  let count = 0;
-  let l = 0;
-  let r = n - 1;
-  while (l < r) {
-    const s = arr[l] + arr[r];
-    if (s === target) {
-      count++;
-      l++;
-      r--;
-    } else if (s < target) {
-      l++;
-    } else {
-      r--;
-    }
-  }
-  return {
-    input: `${n} ${target}\n${arr.join(' ')}`,
-    expected: String(count),
+/**
+ * Large and tricky tests are generated here, and every expected output is COMPUTED by a
+ * reference solution. Never hand-type the answer to a generated test.
+ * The generator is seeded, so the tests are identical on every machine.
+ */
+function seededRandom(seed: number): (lo: number, hi: number) => number {
+  let x = seed >>> 0;
+  return (lo, hi) => {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    return lo + Math.floor((x / 4294967296) * (hi - lo + 1));
   };
 }
 
-export function getRound2Templates() {
-  const perfCase1 = buildLargeArrayInput(2000, 1);
+function solvePairCount(nums: number[], target: number): number {
+  const seen = new Map<number, number>();
+  let count = 0;
+  for (const x of nums) {
+    count += seen.get(target - x) || 0;
+    seen.set(x, (seen.get(x) || 0) + 1);
+  }
+  return count;
+}
 
+function solveMaxSubarray(nums: number[]): number {
+  let best = nums[0];
+  let cur = nums[0];
+  for (let i = 1; i < nums.length; i++) {
+    cur = Math.max(nums[i], cur + nums[i]);
+    best = Math.max(best, cur);
+  }
+  return best;
+}
+
+function solveLfu(capacity: number, ops: string[]): string {
+  const values = new Map<string, string>();
+  const freqOf = new Map<string, number>();
+  const buckets = new Map<number, Set<string>>(); // Set keeps least recently used first
+  let minFreq = 1;
+  const out: string[] = [];
+  const place = (key: string, freq: number) => {
+    freqOf.set(key, freq);
+    if (!buckets.has(freq)) buckets.set(freq, new Set());
+    buckets.get(freq)!.add(key);
+  };
+  const touch = (key: string) => {
+    const f = freqOf.get(key)!;
+    buckets.get(f)!.delete(key);
+    if (buckets.get(f)!.size === 0 && minFreq === f) minFreq = f + 1;
+    place(key, f + 1);
+  };
+  for (const op of ops) {
+    const [kind, key, val] = op.split(' ');
+    if (kind === 'GET') {
+      if (!values.has(key)) out.push('-1');
+      else {
+        touch(key);
+        out.push(values.get(key)!);
+      }
+    } else if (values.has(key)) {
+      values.set(key, val);
+      touch(key);
+    } else {
+      if (values.size >= capacity) {
+        const victim = buckets.get(minFreq)!.values().next().value as string;
+        buckets.get(minFreq)!.delete(victim);
+        values.delete(victim);
+        freqOf.delete(victim);
+      }
+      values.set(key, val);
+      place(key, 1);
+      minFreq = 1;
+    }
+  }
+  return out.join('\n');
+}
+
+function solveMaxFlow(n: number, s: number, t: number, edges: number[][]): number {
+  const to: number[] = [];
+  const cap: number[] = [];
+  const adj: number[][] = Array.from({ length: n + 1 }, () => []);
+  for (const [u, v, c] of edges) {
+    adj[u].push(to.length);
+    to.push(v);
+    cap.push(c);
+    adj[v].push(to.length);
+    to.push(u);
+    cap.push(0);
+  }
+  let flow = 0;
+  for (;;) {
+    const level = new Array(n + 1).fill(-1);
+    level[s] = 0;
+    const queue = [s];
+    for (let h = 0; h < queue.length; h++) {
+      for (const e of adj[queue[h]]) {
+        if (cap[e] > 0 && level[to[e]] < 0) {
+          level[to[e]] = level[queue[h]] + 1;
+          queue.push(to[e]);
+        }
+      }
+    }
+    if (level[t] < 0) return flow;
+    const next = new Array(n + 1).fill(0);
+    const push = (u: number, f: number): number => {
+      if (u === t) return f;
+      for (; next[u] < adj[u].length; next[u]++) {
+        const e = adj[u][next[u]];
+        if (cap[e] > 0 && level[to[e]] === level[u] + 1) {
+          const d = push(to[e], Math.min(f, cap[e]));
+          if (d > 0) {
+            cap[e] -= d;
+            cap[e ^ 1] += d;
+            return d;
+          }
+        }
+      }
+      return 0;
+    };
+    for (let f = push(s, Infinity); f > 0; f = push(s, Infinity)) flow += f;
+  }
+}
+
+function solveMinMaxLoad(k: number, loads: number[]): number {
+  let lo = loads.reduce((m, x) => Math.max(m, x), 0);
+  let hi = loads.reduce((m, x) => m + x, 0);
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    let groups = 1;
+    let cur = 0;
+    for (const e of loads) {
+      if (cur + e > mid) {
+        groups++;
+        cur = 0;
+      }
+      cur += e;
+    }
+    if (groups <= k) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+function solveLevelOrder(values: string[]): string {
+  // values is the array form of a complete binary tree: children of i are 2i+1 and 2i+2
+  const lines: string[] = [];
+  for (let start = 0, width = 1; start < values.length; start += width, width *= 2) {
+    lines.push(values.slice(start, start + width).join(' '));
+  }
+  return lines.join('\n');
+}
+
+function randomArray(n: number, lo: number, hi: number, seed: number): number[] {
+  const rnd = seededRandom(seed);
+  return Array.from({ length: n }, () => rnd(lo, hi));
+}
+
+function pairCase(n: number, lo: number, hi: number, target: number, seed: number) {
+  const rnd = seededRandom(seed);
+  const nums = Array.from({ length: n }, () => rnd(lo, hi));
+  return {
+    input: `${n} ${target}\n${nums.join(' ')}`,
+    expectedOutput: String(solvePairCount(nums, target)),
+  };
+}
+
+function subarrayCase(nums: number[]) {
+  return { input: `${nums.length}\n${nums.join(' ')}`, expectedOutput: String(solveMaxSubarray(nums)) };
+}
+
+function rangeSumCase(n: number, q: number, wide: boolean, seed: number) {
+  const rnd = seededRandom(seed);
+  const nums = Array.from({ length: n }, () => rnd(-9, 9));
+  const prefix = [0];
+  for (const x of nums) prefix.push(prefix[prefix.length - 1] + x);
+  const queries: string[] = [];
+  const answers: number[] = [];
+  for (let i = 0; i < q; i++) {
+    const l = wide ? rnd(0, 999) : rnd(0, n - 1);
+    const r = wide ? rnd(n - 1000, n - 1) : rnd(l, n - 1);
+    queries.push(`${l} ${r}`);
+    answers.push(prefix[r + 1] - prefix[l]);
+  }
+  return {
+    input: `${n} ${q}\n${nums.join(' ')}\n${queries.join('\n')}`,
+    expectedOutput: answers.join('\n'),
+  };
+}
+
+function lfuCase(capacity: number, q: number, keys: number, seed: number) {
+  const rnd = seededRandom(seed);
+  const ops = Array.from({ length: q }, (_, i) => {
+    const key = rnd(0, 2) === 0 ? rnd(1, Math.max(1, Math.floor(keys / 10))) : rnd(1, keys);
+    return i % 5 < 3 ? `PUT ${key} ${rnd(1, 999)}` : `GET ${key}`;
+  });
+  return { input: `${capacity} ${q}\n${ops.join('\n')}`, expectedOutput: solveLfu(capacity, ops) };
+}
+
+function flowCase(n: number, m: number, maxCap: number, seed: number) {
+  const rnd = seededRandom(seed);
+  const edges: number[][] = [];
+  while (edges.length < m) {
+    const u = rnd(1, n);
+    const v = rnd(1, n);
+    if (u !== v) edges.push([u, v, rnd(1, maxCap)]);
+  }
+  return {
+    input: `${n} ${m} 1 ${n}\n${edges.map((e) => e.join(' ')).join('\n')}`,
+    expectedOutput: String(solveMaxFlow(n, 1, n, edges)),
+  };
+}
+
+function loadCase(k: number, loads: number[]) {
+  return {
+    input: `${loads.length} ${k}\n${loads.join(' ')}`,
+    expectedOutput: String(solveMinMaxLoad(k, loads)),
+  };
+}
+
+function levelOrderCase(values: number[]) {
+  return { input: `${values.length} ${values.join(' ')}`, expectedOutput: solveLevelOrder(values.map(String)) };
+}
+
+export function getRound2Templates() {
   return [
     {
       title: 'Opt #1: Target Pair Count (O(n²) → O(n))',
@@ -41,10 +240,10 @@ export function getRound2Templates() {
       difficulty: 'EASY',
       points: 30,
       timeLimitMs: 1500,
-      memoryLimitMb: 128,
+      memoryLimitMb: 256,
       inputFormat: 'Line 1: two space-separated integers N and target.\nLine 2: N space-separated integers.',
       outputFormat: 'Single integer: count of pairs (i < j) whose sum equals target.',
-      constraints: '2 <= N <= 10^5, -10^6 <= nums[i], target <= 10^6',
+      constraints: '2 <= N <= 2 * 10^5, -10^6 <= nums[i], target <= 10^6',
       initialTimeComplexity: 'O(n^2)',
       targetTimeComplexity: 'O(n)',
       initialSpaceComplexity: 'O(1)',
@@ -184,7 +383,8 @@ public class Main {
         { input: '5 6\n1 5 7 -1 5', expectedOutput: '3', isPublic: true, weight: 1, inputSize: 5, isPerformance: false },
         { input: '4 4\n2 2 2 2', expectedOutput: '6', isPublic: true, weight: 1, inputSize: 4, isPerformance: false },
         { input: '6 10\n3 7 3 7 5 5', expectedOutput: '5', isPublic: false, weight: 2, inputSize: 6, isPerformance: false },
-        { input: perfCase1.input, expectedOutput: perfCase1.expected, isPublic: false, weight: 3, inputSize: 2000, isPerformance: true },
+        { ...pairCase(200000, 0, 999, 1000, 11), isPublic: false, weight: 4, inputSize: 200000, isPerformance: true },
+        { ...pairCase(200000, 1, 5, 6, 12), isPublic: false, weight: 4, inputSize: 200000, isPerformance: true },
       ],
     },
     {
@@ -195,10 +395,10 @@ public class Main {
       difficulty: 'MEDIUM',
       points: 40,
       timeLimitMs: 1500,
-      memoryLimitMb: 128,
+      memoryLimitMb: 256,
       inputFormat: 'Line 1: integer N.\nLine 2: N space-separated integers.',
       outputFormat: 'Single integer representing the maximum contiguous subarray sum.',
-      constraints: '1 <= N <= 10^5, -10^5 <= nums[i] <= 10^5',
+      constraints: '1 <= N <= 2 * 10^5, -10^5 <= nums[i] <= 10^5',
       initialTimeComplexity: 'O(n^3)',
       targetTimeComplexity: 'O(n)',
       initialSpaceComplexity: 'O(1)',
@@ -314,14 +514,9 @@ public class Main {
         { input: '9\n-2 1 -3 4 -1 2 1 -5 4', expectedOutput: '6', isPublic: true, weight: 1, inputSize: 9, isPerformance: false },
         { input: '4\n-5 -2 -9 -1', expectedOutput: '-1', isPublic: true, weight: 1, inputSize: 4, isPerformance: false },
         { input: '1\n42', expectedOutput: '42', isPublic: false, weight: 1, inputSize: 1, isPerformance: false },
-        {
-          input: `500\n${Array.from({ length: 500 }, (_, i) => (i % 7 === 0 ? -3 : 2)).join(' ')}`,
-          expectedOutput: String(Array.from({ length: 500 }, (_, i) => (i % 7 === 0 ? -3 : 2)).reduce((a, b) => a + b, 0)),
-          isPublic: false,
-          weight: 3,
-          inputSize: 500,
-          isPerformance: true,
-        },
+        { ...subarrayCase(Array.from({ length: 500 }, (_, i) => (i % 7 === 0 ? -3 : 2))), isPublic: false, weight: 1, inputSize: 500, isPerformance: false },
+        { ...subarrayCase(randomArray(200000, -99, 95, 21)), isPublic: false, weight: 4, inputSize: 200000, isPerformance: true },
+        { ...subarrayCase(randomArray(200000, -99, -2, 22)), isPublic: false, weight: 4, inputSize: 200000, isPerformance: true },
       ],
     },
     {
@@ -332,10 +527,10 @@ public class Main {
       difficulty: 'MEDIUM',
       points: 30,
       timeLimitMs: 1500,
-      memoryLimitMb: 128,
+      memoryLimitMb: 256,
       inputFormat: 'Line 1: N and Q.\nLine 2: N integers.\nNext Q lines: two integers l and r (0 <= l <= r < N).',
       outputFormat: 'Q lines, each with the sum of nums[l..r].',
-      constraints: '1 <= N, Q <= 10^5, -10^5 <= nums[i] <= 10^5',
+      constraints: '1 <= N <= 2 * 10^5, 1 <= Q <= 10^5, -10^5 <= nums[i] <= 10^5',
       initialTimeComplexity: 'O(n * q)',
       targetTimeComplexity: 'O(n + q)',
       initialSpaceComplexity: 'O(1)',
@@ -405,6 +600,8 @@ int main(void) {
         { input: '5 2\n1 2 3 4 5\n0 2\n1 4', expectedOutput: '6\n14', isPublic: true, weight: 1, inputSize: 5, isPerformance: false },
         { input: '4 2\n-2 5 -1 8\n0 3\n2 2', expectedOutput: '10\n-1', isPublic: true, weight: 1, inputSize: 4, isPerformance: false },
         { input: '5 3\n10 20 30 40 50\n0 0\n4 4\n0 4', expectedOutput: '10\n50\n150', isPublic: false, weight: 2, inputSize: 5, isPerformance: false },
+        { ...rangeSumCase(200, 100, false, 31), isPublic: false, weight: 1, inputSize: 200, isPerformance: false },
+        { ...rangeSumCase(200000, 100000, true, 32), isPublic: false, weight: 8, inputSize: 200000, isPerformance: true },
       ],
     },
   ];
@@ -442,6 +639,8 @@ if input_data:
         { input: '2 3 2 1 5 6 4', expectedOutput: '5', isPublic: true, weight: 1 },
         { input: '4 3 2 3 1 2 4 5 5 6', expectedOutput: '4', isPublic: true, weight: 1 },
         { input: '1 7 10 4 3 20 15', expectedOutput: '20', isPublic: false, weight: 2 },
+        { input: '1 42', expectedOutput: '42', isPublic: false, weight: 1 },
+        { input: '5 9 -3 0 -3 7', expectedOutput: '-3', isPublic: false, weight: 2 },
       ],
     },
     {
@@ -477,6 +676,8 @@ if data:
         { input: '9 2 7 11 15', expectedOutput: '1 2', isPublic: true, weight: 1 },
         { input: '6 2 3 4', expectedOutput: '1 3', isPublic: true, weight: 1 },
         { input: '-1 -1 0', expectedOutput: '1 2', isPublic: false, weight: 2 },
+        { input: '100 1 2 3 4 5 95', expectedOutput: '5 6', isPublic: false, weight: 2 },
+        { input: '8 1 4 4 9', expectedOutput: '2 3', isPublic: false, weight: 2 },
       ],
     },
     {
@@ -498,36 +699,59 @@ def isValid(s):
 
 line = sys.stdin.read().strip()
 if line:
-    print("true" if isValid(line) else "false")
+    result = isValid(line)
+    print("true" if result is True else "false" if result is False else "isValid() returned nothing")
 `,
       testCases: [
         { input: '()[]{}', expectedOutput: 'true', isPublic: true, weight: 1 },
         { input: '(]', expectedOutput: 'false', isPublic: true, weight: 1 },
         { input: '([{}])', expectedOutput: 'true', isPublic: false, weight: 2 },
         { input: '(((', expectedOutput: 'false', isPublic: false, weight: 2 },
+        { input: ')(', expectedOutput: 'false', isPublic: false, weight: 2 },
+        { input: '{[()()]}[]', expectedOutput: 'true', isPublic: false, weight: 2 },
       ],
     },
     {
       title: 'Round 1 - Challenge #4: Bug Extermination - Binary Tree Level Order',
-      description: '### Objective\nReconstruct a breadth-first level order traversal. The developer left an infinite loop bug where child nodes are pushed to the queue without advancing the parent index.',
+      description: '### Objective\nA complete binary tree is given in array form: the children of the node at index `i` are at indexes `2i + 1` and `2i + 2`. Print the tree level by level, one level per line, left to right.\n\nThe breadth-first traversal below was written in a hurry and contains **three bugs**. Find and fix all of them.\n\n### Input Format\nOne line: `N`, followed by `N` integers.\n\n### Output Format\nOne line per level, with values separated by single spaces.',
       type: 'DEBUGGING',
       difficulty: 'HARD',
       points: 30,
+      timeLimitMs: 2000,
       initialCode: `import sys
 from collections import deque
 
-def solve():
-    data = sys.stdin.read().split()
-    if not data: return
-    n = int(data[0])
-    values = data[1:n+1]
-    print(" ".join(values))
+def level_order(values):
+    # BUGGY CODE: three bugs are hiding in this function
+    n = len(values)
+    queue = deque([0])
+    levels = []
+    while queue:
+        level = []
+        for _ in range(len(queue)):
+            i = queue.pop()
+            level.append(values[i])
+            left = 2 * i + 1
+            right = 2 * i + 2
+            if left < n:
+                queue.append(left)
+            if right <= n:
+                queue.append(right)
+        levels = [level]
+    return levels
 
-solve()
+data = sys.stdin.read().split()
+if data:
+    n = int(data[0])
+    for level in level_order(data[1:n + 1]):
+        print(" ".join(level))
 `,
       testCases: [
-        { input: '3 1 2 3', expectedOutput: '1 2 3', isPublic: true, weight: 1 },
-        { input: '5 10 20 30 40 50', expectedOutput: '10 20 30 40 50', isPublic: false, weight: 2 },
+        { input: '3 1 2 3', expectedOutput: '1\n2 3', isPublic: true, weight: 1 },
+        { input: '6 10 20 30 40 50 60', expectedOutput: '10\n20 30\n40 50 60', isPublic: true, weight: 1 },
+        { ...levelOrderCase([7, 3]), isPublic: false, weight: 1 },
+        { ...levelOrderCase([5, -1, 8, 8, 2, 0, 9]), isPublic: false, weight: 2 },
+        { ...levelOrderCase(randomArray(1000, -999, 999, 41)), isPublic: false, weight: 2 },
       ],
     },
   ];
@@ -558,7 +782,7 @@ For each \`GET\` operation, print the resulting value on a new line.`,
       type: 'CODING',
       difficulty: 'HARD',
       points: 100,
-      timeLimitMs: 2500,
+      timeLimitMs: 4000,
       memoryLimitMb: 256,
       constraints: 'C <= 10000, Q <= 100000. Expected O(1) per operation.',
       initialCode: `import sys
@@ -566,31 +790,28 @@ For each \`GET\` operation, print the resulting value on a new line.`,
 class LFUCache:
     def __init__(self, capacity: int):
         self.capacity = capacity
-        self.vals = {}
-        self.counts = {}
+        # TODO: choose your data structures
 
     def get(self, key: int) -> int:
-        if key not in self.vals:
-            return -1
-        self.counts[key] += 1
-        return self.vals[key]
+        # TODO: return the value (and count the access), or -1 if the key is missing
+        raise NotImplementedError
 
     def put(self, key: int, value: int) -> None:
-        if self.capacity <= 0: return
-        self.vals[key] = value
-        self.counts[key] = self.counts.get(key, 0) + 1
+        # TODO: insert or update, evicting one key when the cache is full
+        raise NotImplementedError
 
 def main():
     lines = sys.stdin.read().splitlines()
-    if not lines: return
     c, q = map(int, lines[0].split())
     cache = LFUCache(c)
-    for line in lines[1:q+1]:
+    out = []
+    for line in lines[1:q + 1]:
         parts = line.split()
         if parts[0] == 'PUT':
             cache.put(int(parts[1]), int(parts[2]))
-        elif parts[0] == 'GET':
-            print(cache.get(int(parts[1])))
+        else:
+            out.append(str(cache.get(int(parts[1]))))
+    print("\\n".join(out))
 
 if __name__ == '__main__':
     main()
@@ -614,6 +835,9 @@ if __name__ == '__main__':
           isPublic: false,
           weight: 3,
         },
+        { ...lfuCase(3, 60, 8, 51), isPublic: false, weight: 3 },
+        { ...lfuCase(100, 5000, 400, 52), isPublic: false, weight: 3 },
+        { ...lfuCase(10000, 100000, 40000, 53), isPublic: false, weight: 4, isPerformance: true },
       ],
     },
     {
@@ -637,62 +861,20 @@ Print a single integer: the maximum flow from $S$ to $T$.`,
       type: 'CODING',
       difficulty: 'HARD',
       points: 100,
-      timeLimitMs: 2500,
+      timeLimitMs: 4000,
       memoryLimitMb: 256,
       constraints: 'N <= 500, M <= 10000. Dinic or Edmonds-Karp expected.',
       initialCode: `import sys
-from collections import deque
 
 def max_flow(n, source, sink, edges):
-    adj = [[] for _ in range(n + 1)]
-    cap = {}
-    for u, v, c in edges:
-        adj[u].append(v)
-        adj[v].append(u)
-        cap[(u, v)] = cap.get((u, v), 0) + c
-        if (v, u) not in cap: cap[(v, u)] = 0
-
-    def bfs():
-        parent = {source: None}
-        q = deque([source])
-        while q:
-            cur = q.popleft()
-            if cur == sink: break
-            for nxt in adj[cur]:
-                if nxt not in parent and cap.get((cur, nxt), 0) > 0:
-                    parent[nxt] = cur
-                    q.append(nxt)
-        if sink not in parent: return 0, None
-        path = []
-        cur = sink
-        f = float('inf')
-        while cur != source:
-            prev = parent[cur]
-            f = min(f, cap[(prev, cur)])
-            path.append((prev, cur))
-            cur = prev
-        return f, path
-
-    total = 0
-    while True:
-        f, path = bfs()
-        if f == 0: break
-        total += f
-        for u, v in path:
-            cap[(u, v)] -= f
-            cap[(v, u)] += f
-    return total
+    # edges is a list of (u, v, capacity), nodes are numbered 1..n
+    # TODO: return the maximum flow from source to sink
+    raise NotImplementedError
 
 def main():
-    data = sys.stdin.read().split()
-    if not data: return
-    n, m, s, t = map(int, data[:4])
-    edges = []
-    idx = 4
-    for _ in range(m):
-        u, v, c = map(int, data[idx:idx+3])
-        edges.append((u, v, c))
-        idx += 3
+    data = list(map(int, sys.stdin.read().split()))
+    n, m, s, t = data[:4]
+    edges = [tuple(data[i:i + 3]) for i in range(4, 4 + 3 * m, 3)]
     print(max_flow(n, s, t, edges))
 
 if __name__ == '__main__':
@@ -717,14 +899,19 @@ if __name__ == '__main__':
           isPublic: false,
           weight: 3,
         },
+        { input: '4 2 1 4\n1 2 5\n3 4 5', expectedOutput: '0', isPublic: false, weight: 1 },
+        { ...flowCase(40, 300, 100, 61), isPublic: false, weight: 3 },
+        { ...flowCase(500, 10000, 10000000, 62), isPublic: false, weight: 4, isPerformance: true },
       ],
     },
     {
       title: 'Grand Finale #3: Optimal Energy Grid Load Partitioning',
       description: `### Problem Scenario
-An autonomous smart power grid contains $K$ sub-generators that must power $N$ high-capacity industrial machines. Each machine $i$ requires a known continuous energy burst $E_i$.
+An autonomous smart power grid contains $K$ sub-generators that must power $N$ industrial machines standing **in a row**. Machine $i$ requires a known energy $E_i$.
 
-Partition the $N$ machines into $K$ disjoint subsets such that the **maximum energy allocated to any single generator is minimized**.
+Each generator powers one **consecutive** stretch of machines (a stretch may be empty), and the machines may **not** be reordered. Split the row so that the **largest total energy on any single generator is as small as possible**.
+
+For example, with machines \`7 2 5 10 8\` and $K = 2$, the best split is \`7 2 5 | 10 8\`, and the answer is 18.
 
 ### Constraints
 * $1 \\le K \\le N \\le 10^5$
@@ -739,42 +926,19 @@ Print the minimum possible maximum generator load.`,
       type: 'CODING',
       difficulty: 'HARD',
       points: 100,
-      timeLimitMs: 2000,
+      timeLimitMs: 3000,
       memoryLimitMb: 256,
       constraints: 'N, K <= 10^5. Binary search over answer range O(N log(sum(E))).',
       initialCode: `import sys
 
 def min_max_load(n, k, energies):
-    def feasible(limit):
-        count = 1
-        cur = 0
-        for e in energies:
-            if cur + e > limit:
-                count += 1
-                cur = e
-                if count > k: return False
-            else:
-                cur += e
-        return True
-
-    low = max(energies)
-    high = sum(energies)
-    ans = high
-    while low <= high:
-        mid = (low + high) // 2
-        if feasible(mid):
-            ans = mid
-            high = mid - 1
-        else:
-            low = mid + 1
-    return ans
+    # TODO: return the smallest possible value of the busiest generator's load
+    raise NotImplementedError
 
 def main():
-    data = sys.stdin.read().split()
-    if not data: return
-    n, k = map(int, data[:2])
-    energies = list(map(int, data[2:n+2]))
-    print(min_max_load(n, k, energies))
+    data = list(map(int, sys.stdin.read().split()))
+    n, k = data[:2]
+    print(min_max_load(n, k, data[2:n + 2]))
 
 if __name__ == '__main__':
     main()
@@ -798,6 +962,9 @@ if __name__ == '__main__':
           isPublic: false,
           weight: 3,
         },
+        { ...loadCase(4, [9, 1, 1, 9]), isPublic: false, weight: 1 },
+        { ...loadCase(7, randomArray(50, 1, 100, 71)), isPublic: false, weight: 3 },
+        { ...loadCase(1000, randomArray(100000, 1, 1000000000, 72)), isPublic: false, weight: 4, isPerformance: true },
       ],
     },
   ];

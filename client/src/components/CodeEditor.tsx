@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Editor from '@monaco-editor/react';
+import '../services/monaco.js';
 import { Play, Send, Code2, Settings2 } from 'lucide-react';
 import { GradientButton } from './ui/GradientButton.js';
 
@@ -19,10 +20,10 @@ interface CodeEditorProps {
 }
 
 const LANGUAGE_OPTIONS = [
-  { value: 'python', label: 'Python 3.13' },
+  { value: 'python', label: 'Python 3' },
   { value: 'c', label: 'C (GCC)' },
   { value: 'cpp', label: 'C++ (GCC)' },
-  { value: 'java', label: 'Java 26' },
+  { value: 'java', label: 'Java 17' },
 ];
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
