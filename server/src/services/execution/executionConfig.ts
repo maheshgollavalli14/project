@@ -14,6 +14,7 @@ export interface ExecutionQueueConfig {
   jobRetentionMs: number;
   staleJobLeaseMs: number;
   workerMode: 'embedded' | 'remote';
+  persistPath?: string;
 }
 
 export interface ScalingInputs {
@@ -90,6 +91,7 @@ export function loadExecutionQueueConfig(
     jobRetentionMs: parseClampedInt(env.JOB_RETENTION_MS, 5 * 60 * 1000, 10000, 60 * 60 * 1000),
     staleJobLeaseMs: parseClampedInt(env.WORKER_STALE_LEASE_MS, 30000, 5000, 180000),
     workerMode,
+    persistPath: env.EXECUTION_QUEUE_PERSIST_PATH?.trim() || undefined,
   };
 }
 

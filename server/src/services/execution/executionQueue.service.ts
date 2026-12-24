@@ -1,5 +1,7 @@
 import crypto from 'crypto';
+import fs from 'fs';
 import os from 'os';
+import path from 'path';
 import { logger } from '../../utils/logger.js';
 import { ExecutionResult, IsolatedRunner, TestCaseInput } from './isolatedRunner.js';
 import {
@@ -160,6 +162,7 @@ export class ExecutionQueueService {
   private shuttingDown = false;
   private reaperTimer: NodeJS.Timeout | null = null;
   private cleanupTimer: NodeJS.Timeout | null = null;
+  private readonly persistPath?: string;
 
   // Rolling metrics
   private totalEnqueued = 0;
@@ -181,9 +184,11 @@ export class ExecutionQueueService {
     config?: Partial<ExecutionQueueConfig>;
     runner?: JobRunnerFn;
     enableMaintenanceTimers?: boolean;
+    persistPath?: string;
   }) {
     const base = loadExecutionQueueConfig();
     this.config = { ...base, ...(options?.config || {}) };
+    this.persistPath = options?.persistPath ?? this.config.persistPath;
     this.runner =
       options?.runner ||
       (async (payload, hooks) => {
@@ -202,12 +207,152 @@ export class ExecutionQueueService {
         );
       });
 
+    if (this.persistPath) {
+      this.restoreFromDisk();
+    }
+
     if (options?.enableMaintenanceTimers !== false) {
       this.reaperTimer = setInterval(() => this.reapStaleJobs(), Math.min(5000, this.config.staleJobLeaseMs));
       if (typeof this.reaperTimer.unref === 'function') this.reaperTimer.unref();
 
       this.cleanupTimer = setInterval(() => this.pruneExpiredJobs(), 30000);
       if (typeof this.cleanupTimer.unref === 'function') this.cleanupTimer.unref();
+    }
+  }
+
+  /**
+   * Atomically persists non-terminal jobs (`QUEUED`, `COMPILING`, `EXECUTING`) to disk
+   * so single-node API restarts do not silently lose pending execution jobs.
+   */
+  private persistToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      const dir = path.dirname(this.persistPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const activeEntries = [...this.jobs.values()]
+        .filter((e) => !e.cancelled && ['QUEUED', 'COMPILING', 'EXECUTING'].includes(e.record.status))
+        .map((e) => ({
+          record: e.record,
+          payload: e.payload,
+        }));
+
+      const snapshot = {
+        version: 1,
+        savedAt: Date.now(),
+        pendingQueue: [...this.pendingQueue],
+        jobs: activeEntries,
+      };
+      const tmpPath = `${this.persistPath}.tmp.${process.pid}.${Date.now()}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(snapshot), 'utf8');
+      fs.renameSync(tmpPath, this.persistPath);
+    } catch (err) {
+      logger.warn('Failed to persist execution queue snapshot', 'ExecutionQueue', {
+        persistPath: this.persistPath,
+        error: String(err),
+      });
+    }
+  }
+
+  /**
+   * Restores pending and interrupted in-flight jobs after an API restart.
+   * Interrupted jobs are safely re-queued up to `maxRetries` rather than silently dropped.
+   */
+  private restoreFromDisk(): void {
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
+    try {
+      const raw = fs.readFileSync(this.persistPath, 'utf8');
+      if (!raw.trim()) return;
+      const parsed = JSON.parse(raw);
+      const savedJobs: Array<{ record: ExecutionJobRecord; payload: ExecutionJobPayload }> =
+        Array.isArray(parsed?.jobs) ? parsed.jobs : [];
+      const savedOrder: string[] = Array.isArray(parsed?.pendingQueue) ? parsed.pendingQueue : [];
+
+      const restoredIds = new Set<string>();
+      const interruptedIds: string[] = [];
+
+      for (const item of savedJobs) {
+        const rec = item?.record;
+        const payload = item?.payload;
+        if (!rec?.jobId || !payload?.userId || !payload?.questionId) continue;
+
+        let resolveCompletion!: (r: ExecutionJobRecord) => void;
+        let rejectCompletion!: (e: Error) => void;
+        const completionPromise = new Promise<ExecutionJobRecord>((resolve, reject) => {
+          resolveCompletion = resolve;
+          rejectCompletion = reject;
+        });
+        completionPromise.catch(() => {});
+
+        const entry: InternalJobEntry = {
+          record: { ...rec },
+          payload,
+          cancelled: false,
+          completionPromise,
+          resolveCompletion,
+          rejectCompletion,
+        };
+
+        if (rec.status === 'COMPILING' || rec.status === 'EXECUTING') {
+          if (rec.attempts <= rec.maxRetries) {
+            entry.record.status = 'QUEUED';
+            entry.record.workerId = undefined;
+            entry.record.heartbeatAt = undefined;
+            entry.record.error = 'Recovered after API restart; re-queued.';
+            this.totalRetried++;
+            interruptedIds.push(rec.jobId);
+          } else {
+            entry.record.status = 'FAILED';
+            entry.record.finishedAt = Date.now();
+            entry.record.error = 'API restarted after maximum execution attempts.';
+            entry.record.errorCode = 'API_RESTART_EXHAUSTED';
+            this.totalFailed++;
+            entry.resolveCompletion(entry.record);
+            this.jobs.set(rec.jobId, entry);
+            continue;
+          }
+        }
+
+        this.jobs.set(rec.jobId, entry);
+        this.activeDedupeMap.set(entry.record.dedupeKey, rec.jobId);
+        restoredIds.add(rec.jobId);
+      }
+
+      // Restore interrupted jobs first (priority) followed by original FIFO pendingQueue
+      for (const id of interruptedIds) {
+        if (restoredIds.has(id) && !this.pendingQueue.includes(id)) {
+          this.pendingQueue.push(id);
+        }
+      }
+      for (const id of savedOrder) {
+        if (restoredIds.has(id) && !this.pendingQueue.includes(id)) {
+          this.pendingQueue.push(id);
+        }
+      }
+      for (const id of restoredIds) {
+        if (!this.pendingQueue.includes(id)) {
+          this.pendingQueue.push(id);
+        }
+      }
+
+      this.refreshQueuePositions();
+      if (restoredIds.size > 0) {
+        logger.info('Restored execution queue jobs from disk snapshot', 'ExecutionQueue', {
+          restoredCount: restoredIds.size,
+          requeuedInterrupted: interruptedIds.length,
+          persistPath: this.persistPath,
+        });
+        this.persistToDisk();
+        if (this.config.workerMode === 'embedded') {
+          setImmediate(() => this.drainEmbedded());
+        }
+      }
+    } catch (err) {
+      logger.warn('Failed to restore execution queue snapshot from disk', 'ExecutionQueue', {
+        persistPath: this.persistPath,
+        error: String(err),
+      });
     }
   }
 
@@ -373,6 +518,7 @@ export class ExecutionQueueService {
     this.activeDedupeMap.set(dedupeKey, jobId);
     this.pendingQueue.push(jobId);
     this.totalEnqueued++;
+    this.persistToDisk();
 
     this.emitStatus(entry);
 
@@ -480,6 +626,7 @@ export class ExecutionQueueService {
       this.pushSample(this.waitSamplesMs, entry.record.queueWaitMs);
       this.activeWorkerJobs.set(workerId, nextId);
       this.refreshQueuePositions();
+      this.persistToDisk();
       this.emitStatus(entry);
 
       return {
@@ -566,6 +713,7 @@ export class ExecutionQueueService {
       entry.record.error = `Worker interrupted; re-queued (attempt ${entry.record.attempts + 1}).`;
       this.pendingQueue.unshift(jobId);
       this.refreshQueuePositions();
+      this.persistToDisk();
       this.emitStatus(entry);
       if (this.config.workerMode === 'embedded') {
         setImmediate(() => this.drainEmbedded());
@@ -659,6 +807,7 @@ export class ExecutionQueueService {
     else if (status === 'CANCELLED') this.totalCancelled++;
 
     this.emitStatus(entry);
+    this.persistToDisk();
     entry.resolveCompletion(entry.record);
   }
 
@@ -785,7 +934,9 @@ export class ExecutionQueueService {
   }
 
   /**
-   * Graceful shutdown: stops accepting new jobs, clears timers, and cancels remaining queued jobs cleanly.
+   * Graceful shutdown: stops accepting new jobs and clears timers.
+   * When disk persistence (`persistPath`) is configured, non-terminal jobs are flushed
+   * to disk and preserved across restarts instead of cancelled.
    */
   async shutdown(graceMs = 5000): Promise<void> {
     this.shuttingDown = true;
@@ -798,14 +949,18 @@ export class ExecutionQueueService {
       this.cleanupTimer = null;
     }
 
-    while (this.pendingQueue.length > 0) {
-      const id = this.pendingQueue.shift()!;
-      const entry = this.jobs.get(id);
-      if (entry) {
-        this.finalizeEntry(entry, 'CANCELLED', {
-          error: 'Server shutting down before job started.',
-          errorCode: 'EXECUTION_SERVICE_SHUTTING_DOWN',
-        });
+    if (this.persistPath) {
+      this.persistToDisk();
+    } else {
+      while (this.pendingQueue.length > 0) {
+        const id = this.pendingQueue.shift()!;
+        const entry = this.jobs.get(id);
+        if (entry) {
+          this.finalizeEntry(entry, 'CANCELLED', {
+            error: 'Server shutting down before job started.',
+            errorCode: 'EXECUTION_SERVICE_SHUTTING_DOWN',
+          });
+        }
       }
     }
 

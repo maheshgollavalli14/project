@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
+import fs from 'fs';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { io as ioClient, Socket } from 'socket.io-client';
@@ -629,5 +631,96 @@ describe('CODEBREAK Scalable Execution Queue, Worker Lifecycle & Async API Suite
         await new Promise<void>((r) => apiServer.close(() => r()));
       }
     }, 30000);
+
+    it('persists queued and in-flight jobs across API restarts via atomic disk snapshot', async () => {
+      const tmpSnapshot = path.join(os.tmpdir(), `codebreak-queue-durability-${Date.now()}.json`);
+      try {
+        // Instance 1: enqueue 2 jobs, claim job 1 (simulating in-flight during crash/restart), keep job 2 queued
+        const q1 = new ExecutionQueueService({
+          config: { workerMode: 'remote', maxRetries: 1 },
+          persistPath: tmpSnapshot,
+          enableMaintenanceTimers: false,
+        });
+
+        const j1 = q1.enqueue({
+          userId: 'dur-u1',
+          userRole: 'PARTICIPANT',
+          questionId: 'dur-q1',
+          mode: 'SUBMIT',
+          language: 'python',
+          code: 'print("in-flight")',
+          testCases: [],
+          timeLimitMs: 1000,
+          memoryLimitMb: 64,
+        });
+        const j2 = q1.enqueue({
+          userId: 'dur-u2',
+          userRole: 'PARTICIPANT',
+          questionId: 'dur-q2',
+          mode: 'RUN',
+          language: 'c',
+          code: 'int main(){return 0;}',
+          testCases: [],
+          timeLimitMs: 1000,
+          memoryLimitMb: 64,
+        });
+        const claimedBeforeRestart = q1.claimNextJob('worker-before-restart')!;
+        expect(claimedBeforeRestart.jobId).toBe(j1.job.jobId);
+
+        // Simulate API shutdown/restart (pending & in-flight MUST persist on disk)
+        await q1.shutdown(100);
+        expect(fs.existsSync(tmpSnapshot)).toBe(true);
+
+        // Instance 2: brand-new queue simulating restarted API process
+        const q2 = new ExecutionQueueService({
+          config: { workerMode: 'remote', maxRetries: 1 },
+          persistPath: tmpSnapshot,
+          enableMaintenanceTimers: false,
+        });
+
+        // Both jobs survived restart and duplicate suppression still recognizes job 1
+        expect(q2.getJobForUser(j1.job.jobId, 'dur-u1', 'PARTICIPANT')?.status).toBe('QUEUED');
+        expect(q2.getJobForUser(j2.job.jobId, 'dur-u2', 'PARTICIPANT')?.status).toBe('QUEUED');
+        const dedup = q2.enqueue({
+          userId: 'dur-u1',
+          userRole: 'PARTICIPANT',
+          questionId: 'dur-q1',
+          mode: 'SUBMIT',
+          language: 'python',
+          code: 'print("in-flight")',
+          testCases: [],
+          timeLimitMs: 1000,
+          memoryLimitMb: 64,
+        });
+        expect(dedup.deduplicated).toBe(true);
+        expect(dedup.job.jobId).toBe(j1.job.jobId);
+
+        // Interrupted job 1 is re-claimed first, followed by queued job 2
+        const reclaimed1 = q2.claimNextJob('worker-after-restart-1')!;
+        expect(reclaimed1.jobId).toBe(j1.job.jobId);
+        expect(reclaimed1.attempt).toBe(2);
+        const reclaimed2 = q2.claimNextJob('worker-after-restart-2')!;
+        expect(reclaimed2.jobId).toBe(j2.job.jobId);
+
+        // Cancel job 2 and complete job 1 -> snapshot should have 0 remaining active jobs
+        expect(q2.cancelJobForUser(j2.job.jobId, 'dur-u2', 'PARTICIPANT')?.cancelled).toBe(true);
+        await q2.completeClaimedJob('worker-after-restart-1', j1.job.jobId, {
+          overallStatus: 'ACCEPTED',
+          score: 10,
+          totalScore: 10,
+          runtimeMs: 10,
+          memoryKb: 1024,
+          passedTests: 1,
+          totalTests: 1,
+          testResults: [],
+        });
+
+        const persistedAfterDrain = JSON.parse(fs.readFileSync(tmpSnapshot, 'utf8'));
+        expect(persistedAfterDrain.jobs).toHaveLength(0);
+        await q2.shutdown(100);
+      } finally {
+        if (fs.existsSync(tmpSnapshot)) fs.unlinkSync(tmpSnapshot);
+      }
+    });
   });
 });
