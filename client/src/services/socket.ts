@@ -246,3 +246,40 @@ export function disconnectSocket() {
     socket = null;
   }
 }
+
+export interface ExecutionStatusEvent {
+  jobId: string;
+  questionId: string;
+  mode: 'RUN' | 'SUBMIT';
+  language: string;
+  status: 'QUEUED' | 'COMPILING' | 'EXECUTING' | 'COMPLETED' | 'FAILED' | 'TIMED_OUT' | 'CANCELLED';
+  queuePosition: number;
+  estimatedWaitMs: number;
+  attempts: number;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  queueWaitMs?: number;
+  error?: string;
+  errorCode?: string;
+  data?: Record<string, any>;
+}
+
+/**
+ * Subscribe to real-time owner-scoped execution queue status updates
+ * (Queued, Compiling, Executing, Completed, Failed, Timed out, Cancelled).
+ */
+export function useExecutionStatus(
+  handler: (event: ExecutionStatusEvent) => void,
+  contestId?: string
+) {
+  useEffect(() => {
+    const s = getSocket(contestId);
+    if (!s) return;
+    const listener = (payload: ExecutionStatusEvent) => handler(payload);
+    s.on('execution:status', listener);
+    return () => {
+      s.off('execution:status', listener);
+    };
+  }, [handler, contestId]);
+}

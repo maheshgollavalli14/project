@@ -667,13 +667,15 @@ export class IsolatedRunner {
         this.killProcessTree(child);
       }, timeLimitMs);
 
-      // Guard child.stdin against EPIPE when fast-exiting C/C++/Python binaries close fd 0 before reading stdin
+      // Guard child.stdin against EPIPE and cap stdin payload size (2 MB)
       if (child.stdin) {
         child.stdin.on('error', () => {
           // Safe to ignore EPIPE / ERR_STREAM_DESTROYED when child exits early
         });
         if (tc.input) {
-          const inputData = tc.input.endsWith('\n') ? tc.input : `${tc.input}\n`;
+          const maxStdinBytes = 2 * 1024 * 1024;
+          const rawInput = tc.input.length > maxStdinBytes ? tc.input.slice(0, maxStdinBytes) : tc.input;
+          const inputData = rawInput.endsWith('\n') ? rawInput : `${rawInput}\n`;
           try {
             child.stdin.write(inputData);
           } catch {

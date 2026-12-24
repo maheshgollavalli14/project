@@ -3,6 +3,7 @@ import { prisma } from '../config/db.js';
 import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { TimerService } from '../services/timer.service.js';
 import { IsolatedRunner } from '../services/execution/isolatedRunner.js';
+import { executionQueueService } from '../services/execution/executionQueue.service.js';
 import { ScoringService } from '../services/scoring.service.js';
 import { QualificationService } from '../services/qualification.service.js';
 import { OptimizationEvaluatorService } from '../services/optimizationEvaluator.service.js';
@@ -48,6 +49,364 @@ const submitSchema = z.object({
 });
 
 export class SubmissionController {
+  /**
+   * Non-blocking asynchronous Run Code endpoint (returns 202 Accepted immediately with jobId & queue position)
+   */
+  static async runCodeAsync(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const questionId = req.params.id as string;
+      const userId = req.user!.userId;
+      const validated = runCodeSchema.parse(req.body);
+
+      const question: any = await prisma.question.findUnique({
+        where: { id: questionId },
+        include: {
+          round: true,
+          testCases: { where: { isPublic: true } },
+        },
+      });
+
+      if (!question) {
+        res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });
+        return;
+      }
+
+      if (req.user?.role !== 'ADMIN') {
+        const [progress, existingOptSub] = await Promise.all([
+          prisma.participantRoundProgress.findUnique({
+            where: { userId_roundId: { userId, roundId: question.roundId } },
+          }),
+          question.type === 'OPTIMIZATION'
+            ? prisma.submission.findFirst({ where: { userId, questionId }, select: { id: true } })
+            : Promise.resolve(null),
+        ]);
+
+        if (progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED') {
+          res.status(403).json({
+            success: false,
+            code: 'ROUND_LOCKED',
+            message: 'This round has already been submitted and is locked.',
+          });
+          return;
+        }
+
+        await TimerService.assertRoundActive(question.roundId);
+
+        if (existingOptSub) {
+          res.status(403).json({
+            success: false,
+            code: 'QUESTION_LOCKED',
+            message: 'This question has already been submitted and is locked.',
+          });
+          return;
+        }
+
+        if (question.round.roundNumber === 3) {
+          const access = await QualificationService.canUserAccessRound(
+            3,
+            question.round.contestId,
+            userId,
+            req.user?.role
+          );
+          if (!access.allowed) {
+            res.status(403).json({
+              success: false,
+              code: 'NOT_QUALIFIED',
+              message: access.reason || 'Access Denied: You did not qualify for Round 3 (Grand Finale).',
+            });
+            return;
+          }
+        }
+      }
+
+      let execLanguage = validated.language;
+      if (question.type === 'OPTIMIZATION') {
+        const allowed = parseAllowedLanguages(question.allowedLanguages);
+        const normLang = normalizeLanguage(validated.language);
+        if (!normLang || !allowed.includes(normLang)) {
+          res.status(400).json({
+            success: false,
+            code: 'LANGUAGE_NOT_ALLOWED',
+            message: `Language "${validated.language}" is not enabled for this optimization question.`,
+          });
+          return;
+        }
+        execLanguage = normLang;
+      }
+
+      const { job, deduplicated } = executionQueueService.enqueue(
+        {
+          userId,
+          userRole: req.user?.role || 'PARTICIPANT',
+          questionId,
+          roundId: question.roundId,
+          mode: 'RUN',
+          language: execLanguage,
+          code: validated.code,
+          testCases: question.testCases,
+          timeLimitMs: question.timeLimitMs,
+          memoryLimitMb: question.memoryLimitMb,
+        },
+        async (_rec, _payload, result) => ({
+          ...result,
+          testResults: result.testResults.filter((t) => t.isPublic),
+        })
+      );
+
+      res.status(202).json({
+        success: true,
+        data: {
+          ...job,
+          deduplicated,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * Non-blocking asynchronous Submit Solution endpoint (returns 202 Accepted immediately; persists & scores on completion)
+   */
+  static async submitSolutionAsync(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const questionId = req.params.id as string;
+      const userId = req.user!.userId;
+      const validated = submitSchema.parse(req.body);
+
+      const question: any = await prisma.question.findUnique({
+        where: { id: questionId },
+        include: { round: true, options: true, testCases: true },
+      });
+
+      if (!question) {
+        res.status(404).json({ success: false, message: 'Question not found', code: 'NOT_FOUND' });
+        return;
+      }
+
+      // Synchronous fast path for MCQ / Output Prediction (no compiler worker needed)
+      if (question.type === 'MCQ' || question.type === 'OUTPUT_PREDICTION') {
+        return SubmissionController.submitSolution(req, res, next);
+      }
+
+      if (!validated.code || !validated.code.trim()) {
+        res.status(400).json({ success: false, message: 'Code is required', code: 'CODE_REQUIRED' });
+        return;
+      }
+
+      if (req.user?.role !== 'ADMIN') {
+        const [progress, existingOptSub] = await Promise.all([
+          prisma.participantRoundProgress.findUnique({
+            where: { userId_roundId: { userId, roundId: question.roundId } },
+          }),
+          question.type === 'OPTIMIZATION'
+            ? prisma.submission.findFirst({ where: { userId, questionId }, select: { id: true } })
+            : Promise.resolve(null),
+        ]);
+
+        if (progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED') {
+          res.status(403).json({
+            success: false,
+            code: 'ROUND_LOCKED',
+            message: 'This round has already been submitted and is locked.',
+          });
+          return;
+        }
+
+        await TimerService.assertRoundActive(question.roundId);
+
+        if (existingOptSub) {
+          res.status(409).json({
+            success: false,
+            code: 'QUESTION_ALREADY_SUBMITTED',
+            message: 'Final submission already recorded for this question. Code and language are locked.',
+          });
+          return;
+        }
+
+        if (question.round.roundNumber === 3) {
+          const access = await QualificationService.canUserAccessRound(
+            3,
+            question.round.contestId,
+            userId,
+            req.user?.role
+          );
+          if (!access.allowed) {
+            res.status(403).json({
+              success: false,
+              code: 'NOT_QUALIFIED',
+              message: access.reason || 'Access Denied: You did not qualify for Round 3 (Grand Finale).',
+            });
+            return;
+          }
+        }
+      }
+
+      let submissionLanguage = validated.language || 'python';
+      if (question.type === 'OPTIMIZATION') {
+        const allowed = parseAllowedLanguages(question.allowedLanguages);
+        const normLang = normalizeLanguage(validated.language);
+        if (!normLang || !allowed.includes(normLang)) {
+          res.status(400).json({
+            success: false,
+            code: 'LANGUAGE_NOT_ALLOWED',
+            message: `Language "${validated.language || ''}" is not enabled for this optimization question.`,
+          });
+          return;
+        }
+        submissionLanguage = normLang;
+
+        // Immediately persist latest draft so code is never lost on refresh/queue delay
+        await Promise.all([
+          prisma.savedCode.upsert({
+            where: { userId_questionId: { userId, questionId } },
+            update: { code: validated.code, language: normLang },
+            create: { questionId, userId, code: validated.code, language: normLang },
+          }),
+          prisma.questionLanguageDraft.upsert({
+            where: { userId_questionId_language: { userId, questionId, language: normLang } },
+            update: { code: validated.code },
+            create: { userId, questionId, language: normLang, code: validated.code },
+          }),
+        ]);
+      }
+
+      const isAdmin = req.user?.role === 'ADMIN';
+      const { job, deduplicated } = executionQueueService.enqueue(
+        {
+          userId,
+          userRole: req.user?.role || 'PARTICIPANT',
+          questionId,
+          roundId: question.roundId,
+          mode: 'SUBMIT',
+          language: submissionLanguage,
+          code: validated.code,
+          testCases: question.testCases,
+          timeLimitMs: question.timeLimitMs,
+          memoryLimitMb: question.memoryLimitMb,
+        },
+        async (_rec, payload, execution) => {
+          return withQuestionSubmissionLock(userId, questionId, async () => {
+            if (question.type === 'OPTIMIZATION' && !isAdmin) {
+              const dup = await prisma.submission.findFirst({
+                where: { userId, questionId },
+                select: { id: true },
+              });
+              if (dup) {
+                return {
+                  submissionId: dup.id,
+                  status: 'SUBMITTED',
+                  isQuestionSubmitted: true,
+                  language: payload.language,
+                };
+              }
+            }
+
+            let status: any = execution.overallStatus;
+            let earnedScore = 0;
+            let hintPenalty = 0;
+            let evaluationMetadata: any = undefined;
+            const passedCount = execution.passedTests;
+            const totalCount = execution.totalTests;
+            const runtimeMs = execution.runtimeMs;
+            const memoryKb = execution.memoryKb;
+            const errorOutput = execution.compilerError || null;
+
+            if (question.type === 'OPTIMIZATION') {
+              const hintUsages = await prisma.questionHintUsage.findMany({ where: { userId, questionId } });
+              const totalHintPenalty = hintUsages.reduce((acc, h) => acc + h.penaltyApplied, 0);
+              const inputSizes = new Map<string, number | null>(
+                (question.testCases || []).map((tc: any) => [tc.id, tc.inputSize ?? null])
+              );
+              const evaluated = OptimizationEvaluatorService.evaluate({
+                execution,
+                testCases: question.testCases,
+                inputSizes,
+                language: payload.language,
+                maxPoints: question.points,
+                timeLimitMs: question.timeLimitMs,
+                memoryLimitMb: question.memoryLimitMb,
+                totalHintPenalty,
+                unlockedHintsCount: hintUsages.length,
+                optimizationConfig: question.optimizationConfig,
+                initialTimeComplexity: question.initialTimeComplexity,
+                targetTimeComplexity: question.targetTimeComplexity,
+              });
+              status = evaluated.status;
+              earnedScore = evaluated.finalScore;
+              hintPenalty = evaluated.hintPenaltyApplied;
+              evaluationMetadata = evaluated.metadata;
+            } else if (totalCount > 0) {
+              earnedScore = Math.round((passedCount / totalCount) * question.points);
+            }
+
+            const submission = await prisma.submission.create({
+              data: {
+                questionId,
+                userId,
+                roundId: question.roundId,
+                language: payload.language,
+                code: payload.code,
+                status,
+                score: earnedScore,
+                runtimeMs,
+                memoryKb,
+                passedTests: passedCount,
+                totalTests: totalCount,
+                hintPenalty,
+                errorOutput,
+                ...(evaluationMetadata !== undefined ? { evaluationMetadata } : {}),
+              },
+            });
+
+            await ScoringService.updateRoundScore(
+              question.round.contestId,
+              question.roundId,
+              userId,
+              question.round.startTime
+            );
+
+            // NEVER leak score, verdict, or hidden tests to participants
+            if (!isAdmin) {
+              return {
+                submissionId: submission.id,
+                status: 'SUBMITTED',
+                isQuestionSubmitted: question.type === 'OPTIMIZATION',
+                language: payload.language,
+              };
+            }
+
+            return {
+              submissionId: submission.id,
+              status,
+              score: earnedScore,
+              hintPenalty,
+              maxScore: question.points,
+              passedTests: passedCount,
+              totalTests: totalCount,
+              runtimeMs,
+              memoryKb,
+              evaluationMetadata: evaluationMetadata || null,
+            };
+          });
+        }
+      );
+
+      res.status(202).json({
+        success: true,
+        message: deduplicated
+          ? 'Duplicate execution detected; attached to your active job.'
+          : 'Submission queued for evaluation.',
+        data: {
+          ...job,
+          deduplicated,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   /**
    * Run code against sample test cases (Test run, not official submission)
    */

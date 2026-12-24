@@ -22,6 +22,8 @@ import leaderboardRoutes from './routes/leaderboard.routes.js';
 import violationRoutes from './routes/violation.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import adminRoutes from './routes/admin.routes.js';
+import executionRoutes from './routes/execution.routes.js';
+import { executionQueueService } from './services/execution/executionQueue.service.js';
 
 const app = express();
 app.set('trust proxy', 1); // Trust Render/Vercel reverse proxy headers for accurate req.ip
@@ -159,6 +161,7 @@ if (isIsolatedStagingMode) {
   app.use('/api/rounds', contestRoutes);
   app.use('/api', contestRoutes);
   app.use('/api', submissionRoutes);
+  app.use('/api', executionRoutes);
   app.use('/api/leaderboard', leaderboardRoutes);
   app.use('/api/violations', violationRoutes);
   app.use('/api/payments', paymentRoutes);
@@ -172,6 +175,15 @@ app.use(errorHandler);
 if (!isIsolatedStagingMode) {
   registerSocketHandlers(io);
   TimerService.initialize(io);
+
+  // Push owner-scoped real-time execution queue updates only to the owning participant
+  executionQueueService.onStatusChange((view, ownerUserId) => {
+    try {
+      io.to(`user:${ownerUserId}`).emit('execution:status', view);
+    } catch {
+      // Non-blocking socket emit
+    }
+  });
 }
 
 // Start HTTP & Socket server
@@ -204,6 +216,16 @@ if (process.env.NODE_ENV !== 'test') {
         logger.error('Error during HTTP server close', 'ServerShutdown', { error: err.message });
       } else {
         logger.info('HTTP and WebSocket server closed.', 'ServerShutdown');
+      }
+
+      // Gracefully drain/cancel queued execution jobs
+      try {
+        await executionQueueService.shutdown(5000);
+        logger.info('Execution queue drained cleanly.', 'ServerShutdown');
+      } catch (qErr) {
+        logger.error('Error shutting down execution queue', 'ServerShutdown', {
+          error: qErr instanceof Error ? qErr.message : String(qErr),
+        });
       }
 
       // Close Socket.IO instance
