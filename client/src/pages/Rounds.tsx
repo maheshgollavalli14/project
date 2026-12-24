@@ -47,15 +47,15 @@ export const Rounds: React.FC = () => {
         <GlassCard className="border-purple-500/30 p-8 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-purple-500/15">
             <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-purple-600/30 border border-purple-500/40 flex items-center justify-center text-purple-300 font-mono font-bold text-xl">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-indigo-300 font-mono font-bold text-xl">
                 01
               </div>
               <div>
-                <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-purple-400">
-                  Optimization Phase
+                <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-indigo-400">
+                  Engineering Phase
                 </span>
                 <h3 className="text-2xl font-bold text-white">
-                  {rounds[0]?.title || 'Round 1: Multi-Language Code Optimization'}
+                  {rounds[0]?.title || 'Round 1: Jumbled Code & Debugging Arena'}
                 </h3>
               </div>
             </div>
@@ -70,15 +70,15 @@ export const Rounds: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-slate-300">
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
-              <span className="text-purple-300 font-bold uppercase tracking-wider block">Question Types</span>
-              <p>Optimize an existing inefficient algorithm across Python, C, C++, or Java while preserving exact functional output.</p>
+              <span className="text-indigo-300 font-bold uppercase tracking-wider block">Question Types</span>
+              <p>Repair buggy algorithms (off-by-one, recursion overflows) and unscramble scrambled blocks of code.</p>
             </div>
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
-              <span className="text-purple-300 font-bold uppercase tracking-wider block">Evaluation & Points</span>
-              <p>Correctness &amp; performance scaling across hidden &amp; large-input tests, with optional sequential hint penalties.</p>
+              <span className="text-indigo-300 font-bold uppercase tracking-wider block">Evaluation & Points</span>
+              <p>Scored against edge test cases with hidden stress parameters and execution timing.</p>
             </div>
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
-              <span className="text-purple-300 font-bold uppercase tracking-wider block">Qualification Factor</span>
+              <span className="text-indigo-300 font-bold uppercase tracking-wider block">Qualification Factor</span>
               <p>Top performers earn seeding priority and score carry-over into Round 2 qualification.</p>
             </div>
           </div>
@@ -88,15 +88,15 @@ export const Rounds: React.FC = () => {
         <GlassCard className="border-purple-500/30 p-8 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-purple-500/15">
             <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-indigo-300 font-mono font-bold text-xl">
+              <div className="w-12 h-12 rounded-2xl bg-purple-600/30 border border-purple-500/40 flex items-center justify-center text-purple-300 font-mono font-bold text-xl">
                 02
               </div>
               <div>
-                <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-indigo-400">
-                  Engineering Phase
+                <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-purple-400">
+                  Optimization Phase
                 </span>
                 <h3 className="text-2xl font-bold text-white">
-                  Round 2: Jumbled Code & Debugging Arena
+                  {rounds[1]?.title || 'Round 2: Algorithmic Optimization Arena'}
                 </h3>
               </div>
             </div>
@@ -111,15 +111,15 @@ export const Rounds: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-slate-300">
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
-              <span className="text-indigo-300 font-bold uppercase tracking-wider block">Question Types</span>
-              <p>Repair buggy algorithms (off-by-one, recursion overflows) and unscramble scrambled blocks of code.</p>
+              <span className="text-purple-300 font-bold uppercase tracking-wider block">Question Types</span>
+              <p>Optimize an existing inefficient algorithm across Python, C, C++, or Java while preserving exact functional output.</p>
             </div>
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
-              <span className="text-indigo-300 font-bold uppercase tracking-wider block">Evaluation & Points</span>
-              <p>65 Max Points. Scored against edge test cases with hidden stress parameters.</p>
+              <span className="text-purple-300 font-bold uppercase tracking-wider block">Evaluation & Points</span>
+              <p>Correctness &amp; performance scaling across hidden &amp; large-input tests, with optional sequential hint penalties.</p>
             </div>
             <div className="bg-[#12142f] p-4 rounded-xl border border-purple-500/15 space-y-2">
-              <span className="text-indigo-300 font-bold uppercase tracking-wider block">The Cutoff Threshold</span>
+              <span className="text-purple-300 font-bold uppercase tracking-wider block">The Cutoff Threshold</span>
               <p>Combined score from R1 + R2 determines Top 20 / 30 participants who qualify for Round 3.</p>
             </div>
           </div>

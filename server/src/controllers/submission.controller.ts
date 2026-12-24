@@ -383,7 +383,7 @@ export class SubmissionController {
             actualOutput: t.isPublic ? t.actualOutput : undefined,
           }));
         } else {
-          // 3. Handle Coding / Debugging / Jumbled with IsolatedRunner (Round 2 & Round 3 preserved)
+          // 3. Handle Coding / Debugging / Jumbled with IsolatedRunner (Round 1 & Round 3 preserved)
           if (!validated.code) {
             res.status(400).json({ success: false, message: 'Code is required', code: 'CODE_REQUIRED' });
             return;

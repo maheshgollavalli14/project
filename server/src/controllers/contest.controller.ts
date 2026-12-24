@@ -299,8 +299,8 @@ export class ContestController {
         );
       }
 
-      // Fetch saved codes/answers, multi-language drafts, hint usages, question submissions, and fullscreen exit count in parallel
-      const [savedCodes, languageDrafts, hintUsages, roundSubmissions, fullscreenExitCount] = await Promise.all([
+      // Fetch saved codes/answers, multi-language drafts, hint usages, question submissions, and violation counts in parallel
+      const [savedCodes, languageDrafts, hintUsages, roundSubmissions, fullscreenExitCount, tabSwitchCount] = await Promise.all([
         prisma.savedCode.findMany({
           where: {
             question: { roundId: round.id },
@@ -341,6 +341,15 @@ export class ContestController {
                 userId,
                 roundId: round.id,
                 type: 'FULLSCREEN_EXIT',
+              },
+            })
+          : Promise.resolve(0),
+        userId
+          ? prisma.violation.count({
+              where: {
+                userId,
+                roundId: round.id,
+                type: 'TAB_SWITCH',
               },
             })
           : Promise.resolve(0),
@@ -403,8 +412,9 @@ export class ContestController {
           totalHintPenalty += penaltyApplied;
         }
 
-        // For non-admin participants, NEVER expose expectedOutput on coding/debugging/jumbled/optimization questions or Round 2
+        // For non-admin participants, NEVER expose expectedOutput on coding/debugging/jumbled/optimization questions or Rounds 1 & 2
         const isSolutionExposedType =
+          round.roundNumber === 1 ||
           round.roundNumber === 2 ||
           q.type === 'DEBUGGING' ||
           q.type === 'JUMBLED' ||
@@ -434,6 +444,9 @@ export class ContestController {
       const activeCountdown = userId
         ? FullscreenTimerService.getActiveCountdown(userId, round.id)
         : null;
+      const activeTimedCountdown = userId
+        ? FullscreenTimerService.getAnyActiveCountdown(userId, round.id)
+        : null;
 
       res.status(200).json({
         success: true,
@@ -444,7 +457,9 @@ export class ContestController {
             isLocked: false,
             remainingSeconds: TimerService.getRemainingSeconds(round.endTime),
             fullscreenExitCount,
+            tabSwitchCount,
             activeFullscreenCountdown: activeCountdown?.active ? activeCountdown : null,
+            activeTimedCountdown: activeTimedCountdown?.active ? activeTimedCountdown : null,
             questions: questionsWithState,
           },
         },
@@ -592,7 +607,7 @@ export class ContestController {
   }
 
   /**
-   * Sequentially unlock a hint for a Round 1 optimization question (idempotent, language-independent)
+   * Sequentially unlock a hint for a Round 2 optimization question (idempotent, language-independent)
    */
   static async unlockHint(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {

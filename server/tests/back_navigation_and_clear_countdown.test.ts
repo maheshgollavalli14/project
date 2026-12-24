@@ -19,7 +19,7 @@ describe('Browser Back Navigation & Fullscreen Countdown Clearance Unit Suite', 
     );
 
     expect(countdown).toBeDefined();
-    expect(countdown.countdownSeconds).toBe(10);
+    expect(countdown.countdownSeconds).toBe(5);
     expect(typeof countdown.deadline).toBe('string');
 
     const activeInfo = FullscreenTimerService.getActiveCountdown(userId1, roundId1);
@@ -90,8 +90,8 @@ describe('Browser Back Navigation & Fullscreen Countdown Clearance Unit Suite', 
       expect(isAnswered).toBe(true);
     });
 
-    // Round 2 check: Jumbled Code / Debugging
-    it('Round 2: Unmodified starter code is NOT marked as attempted', () => {
+    // Round 1 check: Jumbled Code / Debugging
+    it('Round 1: Unmodified starter code is NOT marked as attempted', () => {
       const initial = 'def solve():\n    pass';
       const current = 'def solve():\n    pass';
       const normalize = (s: string) => s.replace(/\r\n/g, '\n').trim();
@@ -99,7 +99,7 @@ describe('Browser Back Navigation & Fullscreen Countdown Clearance Unit Suite', 
       expect(isAttempted).toBe(false);
     });
 
-    it('Round 2: Modified code is marked as attempted', () => {
+    it('Round 1: Modified code is marked as attempted', () => {
       const initial = 'def solve():\n    pass';
       const current = 'def solve():\n    return 42';
       const normalize = (s: string) => s.replace(/\r\n/g, '\n').trim();

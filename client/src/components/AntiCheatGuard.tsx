@@ -20,7 +20,7 @@ interface AntiCheatGuardProps {
 type TimedViolationKind = 'FULLSCREEN_EXIT' | 'TAB_SWITCH';
 
 const TIMED_WARNING_SECONDS: Record<TimedViolationKind, number> = {
-  FULLSCREEN_EXIT: 10,
+  FULLSCREEN_EXIT: 5,
   TAB_SWITCH: 5,
 };
 
@@ -42,7 +42,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
 }) => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { violationsCount, incrementViolations } = useContestStore();
+  const { incrementViolations } = useContestStore();
 
   const [isFullscreen, setIsFullscreen] = useState(Boolean(document.fullscreenElement));
   const [fullscreenBlocked, setFullscreenBlocked] = useState(false);
@@ -53,182 +53,369 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
   const [tabSwitchCount, setTabSwitchCount] = useState<number>(0);
   const [isAutoSubmitted, setIsAutoSubmitted] = useState<boolean>(initialExitCount >= 3);
 
-  // Return Countdown State (10s for FULLSCREEN_EXIT, 5s for TAB_SWITCH)
+  // Return Countdown State (5s for FULLSCREEN_EXIT, 5s for TAB_SWITCH)
   const [activeTimedKind, setActiveTimedKind] = useState<TimedViolationKind>('FULLSCREEN_EXIT');
-  const [countdownSeconds, setCountdownSeconds] = useState<number>(10);
-  const [countdownDeadline, setCountdownDeadline] = useState<number | null>(null);
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(TIMED_WARNING_SECONDS.FULLSCREEN_EXIT);
   const [isTimeout, setIsTimeout] = useState<boolean>(false);
-  const countdownIntervalRef = useRef<any>(null);
-  const activeTimedKindRef = useRef<TimedViolationKind | null>(null);
 
-  // Modals for major events (FULLSCREEN_EXIT, DEVTOOLS)
+  // Modals for major events (FULLSCREEN_EXIT, TAB_SWITCH, DEVTOOLS)
   const [warningModalOpen, setWarningModalOpen] = useState(false);
   const [warningMessage, setWarningMessage] = useState('');
   const [warningType, setWarningType] = useState('');
 
-  // Toasts are for minor events (BLUR, TAB_SWITCH, COPY, PASTE, CUT, CONTEXT_MENU)
+  // Toasts are for minor events (BLUR, COPY, PASTE, CUT, CONTEXT_MENU)
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
+
+  // Refs for stable event listeners & single-instance countdown control
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownDeadlineRef = useRef<number | null>(null);
+  const activeTimedKindRef = useRef<TimedViolationKind | null>(null);
+  const timeoutFiredRef = useRef<boolean>(false);
+  const lastDisplayedSecRef = useRef<number>(TIMED_WARNING_SECONDS.FULLSCREEN_EXIT);
 
   const lastViolationTime = useRef<Record<string, number>>({});
   const isNavigatingAwayRef = useRef(false);
+  const isPageUnloadingRef = useRef(false);
   const isMountedRef = useRef(true);
-  const fullscreenExitTimerRef = useRef<any>(null);
+  const fullscreenExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startingFullscreenExitRef = useRef(false);
+  const resolvingFullscreenRef = useRef(false);
+  const resolvingTabRef = useRef(false);
 
-  const clearReturnCountdown = useCallback(() => {
-    if (countdownIntervalRef.current) {
+  // Keep latest props & state in refs so listeners never tear down or read stale closures
+  const onBeforeFullscreenExitRef = useRef(onBeforeFullscreenExit);
+  onBeforeFullscreenExitRef.current = onBeforeFullscreenExit;
+
+  const onAutoSubmitRef = useRef(onAutoSubmit);
+  onAutoSubmitRef.current = onAutoSubmit;
+
+  const questionIdRef = useRef(questionId);
+  questionIdRef.current = questionId;
+
+  const fullscreenCountRef = useRef(fullscreenCount);
+  fullscreenCountRef.current = fullscreenCount;
+
+  const tabSwitchCountRef = useRef(tabSwitchCount);
+  tabSwitchCountRef.current = tabSwitchCount;
+
+  const isAutoSubmittedRef = useRef(isAutoSubmitted);
+  isAutoSubmittedRef.current = isAutoSubmitted;
+
+  const isTimeoutRef = useRef(isTimeout);
+  isTimeoutRef.current = isTimeout;
+
+  const hasEnteredFullscreenRef = useRef(hasEnteredFullscreen);
+  hasEnteredFullscreenRef.current = hasEnteredFullscreen;
+
+  const isAdmin = user?.role === 'ADMIN';
+
+  const stopCountdownInterval = useCallback(() => {
+    if (countdownIntervalRef.current !== null) {
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
     }
-    activeTimedKindRef.current = null;
-    setCountdownDeadline(null);
-    setCountdownSeconds(10);
   }, []);
 
-  const startReturnCountdown = useCallback(
-    (deadlineMs?: number, kind: TimedViolationKind = 'FULLSCREEN_EXIT') => {
-      if (countdownIntervalRef.current) {
-        clearInterval(countdownIntervalRef.current);
-        countdownIntervalRef.current = null;
-      }
+  const clearReturnCountdown = useCallback(
+    (kind: TimedViolationKind = 'FULLSCREEN_EXIT') => {
+      stopCountdownInterval();
+      countdownDeadlineRef.current = null;
+      activeTimedKindRef.current = null;
+      timeoutFiredRef.current = false;
+      const resetSec = TIMED_WARNING_SECONDS[kind];
+      lastDisplayedSecRef.current = resetSec;
+      setCountdownSeconds(resetSec);
+    },
+    [stopCountdownInterval]
+  );
 
-      const defaultSec = TIMED_WARNING_SECONDS[kind];
-      const targetDeadline = deadlineMs || Date.now() + defaultSec * 1000;
-      const initialRemaining = Math.max(0, Math.ceil((targetDeadline - Date.now()) / 1000));
+  const triggerTimeoutLock = useCallback(
+    (kind: TimedViolationKind) => {
+      if (timeoutFiredRef.current) return;
+      timeoutFiredRef.current = true;
+      stopCountdownInterval();
+      countdownDeadlineRef.current = null;
+      activeTimedKindRef.current = null;
+      lastDisplayedSecRef.current = 0;
+
       const timeoutEndpoint =
         kind === 'TAB_SWITCH' ? '/api/violations/tab-timeout' : '/api/violations/fullscreen-timeout';
 
-      activeTimedKindRef.current = kind;
+      setCountdownSeconds(0);
+      setIsTimeout(true);
+      isTimeoutRef.current = true;
+      setIsAutoSubmitted(true);
+      isAutoSubmittedRef.current = true;
+      setWarningType(kind);
       setActiveTimedKind(kind);
-      setCountdownDeadline(targetDeadline);
-      setCountdownSeconds(initialRemaining || defaultSec);
+      setWarningModalOpen(true);
+
+      api.post(timeoutEndpoint, { roundId, contestId }).catch(() => {});
+      if (onAutoSubmitRef.current) {
+        onAutoSubmitRef.current();
+      }
+    },
+    [roundId, contestId, stopCountdownInterval]
+  );
+
+  const syncCountdownTick = useCallback(() => {
+    if (isNavigatingAwayRef.current || !isMountedRef.current) {
+      stopCountdownInterval();
+      return;
+    }
+    const deadline = countdownDeadlineRef.current;
+    const activeKind = activeTimedKindRef.current;
+    if (!deadline || !activeKind) {
+      stopCountdownInterval();
+      return;
+    }
+
+    const remainingMs = deadline - Date.now();
+    const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
+
+    if (remainingSec !== lastDisplayedSecRef.current) {
+      lastDisplayedSecRef.current = remainingSec;
+      setCountdownSeconds(remainingSec);
+    }
+
+    if (remainingSec <= 0) {
+      triggerTimeoutLock(activeKind);
+    }
+  }, [stopCountdownInterval, triggerTimeoutLock]);
+
+  const startReturnCountdown = useCallback(
+    (deadlineMs?: number, kind: TimedViolationKind = 'FULLSCREEN_EXIT') => {
+      if (isAutoSubmittedRef.current || isTimeoutRef.current) return;
+
+      const defaultSec = TIMED_WARNING_SECONDS[kind];
+      const now = Date.now();
+      const incomingDeadline =
+        typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)
+          ? deadlineMs
+          : now + defaultSec * 1000;
+
+      // Prevent duplicate timers or extending an already active server-authoritative deadline for the same kind
+      let targetDeadline = incomingDeadline;
+      if (
+        activeTimedKindRef.current === kind &&
+        countdownDeadlineRef.current !== null &&
+        countdownDeadlineRef.current > now
+      ) {
+        targetDeadline = Math.min(countdownDeadlineRef.current, incomingDeadline);
+      }
+
+      // Always ensure only one interval runs at a time
+      stopCountdownInterval();
+
+      const initialRemaining = Math.max(0, Math.ceil((targetDeadline - now) / 1000));
+      activeTimedKindRef.current = kind;
+      countdownDeadlineRef.current = targetDeadline;
+      timeoutFiredRef.current = false;
+      setActiveTimedKind(kind);
       setIsTimeout(false);
+      isTimeoutRef.current = false;
 
       if (initialRemaining <= 0) {
-        activeTimedKindRef.current = null;
-        setCountdownSeconds(0);
-        setIsTimeout(true);
-        setIsAutoSubmitted(true);
-        api.post(timeoutEndpoint, { roundId, contestId }).catch(() => {});
-        if (onAutoSubmit) onAutoSubmit();
+        triggerTimeoutLock(kind);
         return;
       }
 
+      const clampedInitial = Math.min(defaultSec, initialRemaining);
+      lastDisplayedSecRef.current = clampedInitial;
+      setCountdownSeconds(clampedInitial);
+
       countdownIntervalRef.current = setInterval(() => {
-        if (isNavigatingAwayRef.current || !isMountedRef.current) {
-          if (countdownIntervalRef.current) {
-            clearInterval(countdownIntervalRef.current);
-            countdownIntervalRef.current = null;
-          }
-          return;
-        }
-
-        const now = Date.now();
-        const remainingMs = targetDeadline - now;
-        const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
-        setCountdownSeconds(remainingSec);
-
-        if (remainingSec <= 0) {
-          if (countdownIntervalRef.current) {
-            clearInterval(countdownIntervalRef.current);
-            countdownIntervalRef.current = null;
-          }
-          activeTimedKindRef.current = null;
-          setIsTimeout(true);
-          setIsAutoSubmitted(true);
-          api.post(timeoutEndpoint, { roundId, contestId }).catch(() => {});
-          if (onAutoSubmit) {
-            onAutoSubmit();
-          }
-        }
-      }, 250);
+        syncCountdownTick();
+      }, 200);
     },
-    [roundId, contestId, onAutoSubmit]
+    [stopCountdownInterval, syncCountdownTick, triggerTimeoutLock]
   );
-
-  const handleFullscreenReturn = useCallback(async () => {
-    try {
-      const res = await api.post('/api/violations/fullscreen-return', { roundId, contestId });
-      const data = res?.data?.data || res?.data;
-      if (data?.resumed) {
-        clearReturnCountdown();
-        setWarningModalOpen(false);
-      } else if (data?.isAutoSubmitted) {
-        clearReturnCountdown();
-        setIsAutoSubmitted(true);
-        setIsTimeout(true);
-        if (onAutoSubmit) onAutoSubmit();
-      }
-    } catch (err: any) {
-      if (err?.code === 'ROUND_LOCKED' || err?.isLocked) {
-        clearReturnCountdown();
-        setIsAutoSubmitted(true);
-        setIsTimeout(true);
-        if (onAutoSubmit) onAutoSubmit();
-      }
-    }
-  }, [roundId, contestId, clearReturnCountdown, onAutoSubmit]);
-
-  // Admins are exempt from anti-cheat restrictions
-  const isAdmin = user?.role === 'ADMIN';
 
   const showToast = useCallback((msg: string, type: string, duration = 3500) => {
     const id = `${Date.now()}-${Math.random()}`;
     setToasts((prev) => [...prev.slice(-3), { id, type, message: msg }]);
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
+      if (isMountedRef.current) {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }
     }, duration);
   }, []);
 
+  const handleFullscreenReturn = useCallback(async () => {
+    if (resolvingFullscreenRef.current) return;
+    resolvingFullscreenRef.current = true;
+
+    // Immediately pause local countdown ticking once fullscreen is restored
+    const hadActiveFsCountdown = activeTimedKindRef.current === 'FULLSCREEN_EXIT';
+    if (hadActiveFsCountdown) {
+      stopCountdownInterval();
+    }
+
+    try {
+      const res = await api.post('/api/violations/fullscreen-return', { roundId, contestId });
+      const data = res?.data?.data || res?.data;
+      if (typeof data?.fullscreenExitCount === 'number') {
+        setFullscreenCount(data.fullscreenExitCount);
+        fullscreenCountRef.current = data.fullscreenExitCount;
+      }
+      if (!isMountedRef.current) return;
+
+      if (data?.resumed) {
+        clearReturnCountdown('FULLSCREEN_EXIT');
+        setWarningModalOpen(false);
+      } else if (data?.isAutoSubmitted || data?.isLocked) {
+        clearReturnCountdown('FULLSCREEN_EXIT');
+        setWarningType('FULLSCREEN_EXIT');
+        setActiveTimedKind('FULLSCREEN_EXIT');
+        setIsAutoSubmitted(true);
+        isAutoSubmittedRef.current = true;
+        setIsTimeout(true);
+        isTimeoutRef.current = true;
+        setWarningModalOpen(true);
+        if (onAutoSubmitRef.current) onAutoSubmitRef.current();
+      }
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      if (err?.code === 'ROUND_LOCKED' || err?.isLocked || err?.isAutoSubmitted) {
+        clearReturnCountdown('FULLSCREEN_EXIT');
+        setWarningType('FULLSCREEN_EXIT');
+        setActiveTimedKind('FULLSCREEN_EXIT');
+        setIsAutoSubmitted(true);
+        isAutoSubmittedRef.current = true;
+        setIsTimeout(true);
+        isTimeoutRef.current = true;
+        setWarningModalOpen(true);
+        if (onAutoSubmitRef.current) onAutoSubmitRef.current();
+      } else if (hadActiveFsCountdown && countdownDeadlineRef.current && countdownDeadlineRef.current > Date.now()) {
+        // Network failure while deadline is still running: resume local tick so countdown never freezes
+        countdownIntervalRef.current = setInterval(() => {
+          syncCountdownTick();
+        }, 200);
+      }
+    } finally {
+      resolvingFullscreenRef.current = false;
+    }
+  }, [roundId, contestId, stopCountdownInterval, clearReturnCountdown, syncCountdownTick]);
+
   const handleTabReturn = useCallback(async () => {
+    if (resolvingTabRef.current) return;
+    resolvingTabRef.current = true;
+
+    const hadActiveTabCountdown = activeTimedKindRef.current === 'TAB_SWITCH';
+    if (hadActiveTabCountdown) {
+      stopCountdownInterval();
+    }
+
     try {
       const res = await api.post('/api/violations/tab-return', { roundId, contestId });
       const data = res?.data?.data || res?.data;
       if (typeof data?.tabSwitchCount === 'number') {
         setTabSwitchCount(data.tabSwitchCount);
+        tabSwitchCountRef.current = data.tabSwitchCount;
       }
+      if (!isMountedRef.current) return;
+
       if (data?.resumed) {
-        clearReturnCountdown();
+        clearReturnCountdown('TAB_SWITCH');
         setWarningModalOpen(false);
         showToast('Returned to contest tab in time. Tab-switch warning recorded.', 'TAB_SWITCH', 3500);
-      } else if (data?.isAutoSubmitted) {
-        clearReturnCountdown();
+      } else if (data?.isAutoSubmitted || data?.isLocked) {
+        clearReturnCountdown('TAB_SWITCH');
         setWarningType('TAB_SWITCH');
         setActiveTimedKind('TAB_SWITCH');
         setIsAutoSubmitted(true);
+        isAutoSubmittedRef.current = true;
         setIsTimeout(true);
+        isTimeoutRef.current = true;
         setWarningModalOpen(true);
-        if (onAutoSubmit) onAutoSubmit();
+        if (onAutoSubmitRef.current) onAutoSubmitRef.current();
       }
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       if (err?.code === 'ROUND_LOCKED' || err?.isLocked || err?.isAutoSubmitted) {
-        clearReturnCountdown();
+        clearReturnCountdown('TAB_SWITCH');
         setWarningType('TAB_SWITCH');
         setActiveTimedKind('TAB_SWITCH');
         setIsAutoSubmitted(true);
+        isAutoSubmittedRef.current = true;
         setIsTimeout(true);
+        isTimeoutRef.current = true;
         setWarningModalOpen(true);
-        if (onAutoSubmit) onAutoSubmit();
+        if (onAutoSubmitRef.current) onAutoSubmitRef.current();
+      } else if (hadActiveTabCountdown && countdownDeadlineRef.current && countdownDeadlineRef.current > Date.now()) {
+        countdownIntervalRef.current = setInterval(() => {
+          syncCountdownTick();
+        }, 200);
       }
+    } finally {
+      resolvingTabRef.current = false;
     }
-  }, [roundId, contestId, clearReturnCountdown, onAutoSubmit, showToast]);
-
-  useEffect(() => {
-    return () => {
-      if (countdownIntervalRef.current) {
-        clearInterval(countdownIntervalRef.current);
-      }
-    };
-  }, []);
+  }, [roundId, contestId, stopCountdownInterval, clearReturnCountdown, showToast, syncCountdownTick]);
 
   // Synchronize initialExitCount if it updates from parent load
   useEffect(() => {
     if (initialExitCount != null && initialExitCount > 0) {
       setFullscreenCount(initialExitCount);
+      fullscreenCountRef.current = initialExitCount;
       if (initialExitCount >= 3) {
         setIsAutoSubmitted(true);
+        isAutoSubmittedRef.current = true;
       }
     }
   }, [initialExitCount]);
+
+  // Rehydrate any active server-authoritative countdown on mount or reconnect (browser refresh resilience)
+  useEffect(() => {
+    if (isAdmin || !roundId) return;
+
+    const hydrateActiveCountdown = async () => {
+      try {
+        const res = await api.get(`/api/violations/active-countdown?roundId=${encodeURIComponent(roundId)}`);
+        const data = res?.data?.data || res?.data;
+        if (!isMountedRef.current || !data) return;
+
+        if (typeof data.fullscreenExitCount === 'number') {
+          setFullscreenCount(data.fullscreenExitCount);
+          fullscreenCountRef.current = data.fullscreenExitCount;
+        }
+        if (typeof data.tabSwitchCount === 'number') {
+          setTabSwitchCount(data.tabSwitchCount);
+          tabSwitchCountRef.current = data.tabSwitchCount;
+        }
+
+        if (data.isLocked || data.isAutoSubmitted) {
+          clearReturnCountdown();
+          setIsAutoSubmitted(true);
+          isAutoSubmittedRef.current = true;
+          setIsTimeout(true);
+          isTimeoutRef.current = true;
+          setWarningModalOpen(true);
+          if (onAutoSubmitRef.current) onAutoSubmitRef.current();
+          return;
+        }
+
+        if (data.active && data.deadline && (data.kind === 'FULLSCREEN_EXIT' || data.kind === 'TAB_SWITCH')) {
+          const deadlineMs = new Date(data.deadline).getTime();
+          if (Number.isFinite(deadlineMs)) {
+            setWarningType(data.kind);
+            setActiveTimedKind(data.kind);
+            setWarningModalOpen(true);
+            setHasEnteredFullscreen(true);
+            hasEnteredFullscreenRef.current = true;
+            startReturnCountdown(deadlineMs, data.kind);
+          }
+        }
+      } catch {
+        // Non-blocking sync failure
+      }
+    };
+
+    hydrateActiveCountdown();
+    window.addEventListener('online', hydrateActiveCountdown);
+    return () => {
+      window.removeEventListener('online', hydrateActiveCountdown);
+    };
+  }, [isAdmin, roundId, clearReturnCountdown, startReturnCountdown]);
 
   const reportViolation = useCallback(
     async (type: string, metadata: any = {}) => {
@@ -246,7 +433,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         const res = await api.post('/api/violations', {
           contestId,
           roundId,
-          questionId,
+          questionId: questionIdRef.current,
           type,
           metadata: {
             ...metadata,
@@ -259,12 +446,13 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       } catch (e: any) {
         if (e?.code === 'ROUND_LOCKED' || e?.isLocked) {
           setIsAutoSubmitted(true);
+          isAutoSubmittedRef.current = true;
           return { data: { isAutoSubmitted: true, isLocked: true, fullscreenExitCount: 3 } };
         }
         return null;
       }
     },
-    [isAdmin, contestId, roundId, questionId, incrementViolations]
+    [isAdmin, contestId, roundId, incrementViolations]
   );
 
   const triggerModalWarning = useCallback(
@@ -282,7 +470,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
    * Request real browser fullscreen on documentElement and strictly verify document.fullscreenElement !== null
    */
   const handleEnterFullscreen = useCallback(() => {
-    if (isAutoSubmitted || fullscreenCount >= 3 || isTimeout) return;
+    if (isAutoSubmittedRef.current || fullscreenCountRef.current >= 3 || isTimeoutRef.current) return;
 
     const elem = document.documentElement;
     const requestMethod =
@@ -298,6 +486,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
             setIsFullscreen(true);
             setFullscreenBlocked(false);
             setHasEnteredFullscreen(true);
+            hasEnteredFullscreenRef.current = true;
             handleFullscreenReturn();
           }
         })
@@ -305,7 +494,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
           console.warn('Fullscreen request failed or was dismissed:', err);
         });
     }
-  }, [isAutoSubmitted, fullscreenCount, isTimeout, handleFullscreenReturn]);
+  }, [handleFullscreenReturn]);
 
   // Initial mount: Check fullscreen and attempt automatic fullscreen
   useEffect(() => {
@@ -315,6 +504,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       setIsFullscreen(true);
       setFullscreenBlocked(false);
       setHasEnteredFullscreen(true);
+      hasEnteredFullscreenRef.current = true;
       return;
     }
 
@@ -332,6 +522,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
             setIsFullscreen(true);
             setFullscreenBlocked(false);
             setHasEnteredFullscreen(true);
+            hasEnteredFullscreenRef.current = true;
           } else {
             setFullscreenBlocked(true);
           }
@@ -344,10 +535,11 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     }
   }, [isAdmin, enableFullscreen]);
 
-  // Navigation & Lifecycle handler (Handles browser back / popstate without submitting)
+  // Navigation & Lifecycle handler (independent of parent callback identity!)
   useEffect(() => {
     isMountedRef.current = true;
     isNavigatingAwayRef.current = false;
+    isPageUnloadingRef.current = false;
 
     const handlePopState = () => {
       isNavigatingAwayRef.current = true;
@@ -358,17 +550,25 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       clearReturnCountdown();
 
       // Ensure unsaved draft is persisted before leaving
-      if (onBeforeFullscreenExit) {
-        onBeforeFullscreenExit().catch(() => {});
+      if (onBeforeFullscreenExitRef.current) {
+        onBeforeFullscreenExitRef.current().catch(() => {});
       }
 
-      // Tell backend to cancel any pending fullscreen return countdown
+      // Tell backend to cancel any pending return countdown on intentional Back navigation
       if (roundId) {
         api.post('/api/violations/clear-countdown', { roundId, contestId }).catch(() => {});
       }
     };
 
+    const handlePageShow = () => {
+      isPageUnloadingRef.current = false;
+      if (countdownDeadlineRef.current && activeTimedKindRef.current) {
+        syncCountdownTick();
+      }
+    };
+
     window.addEventListener('popstate', handlePopState);
+    window.addEventListener('pageshow', handlePageShow);
 
     return () => {
       isNavigatingAwayRef.current = true;
@@ -377,20 +577,22 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         clearTimeout(fullscreenExitTimerRef.current);
         fullscreenExitTimerRef.current = null;
       }
-      clearReturnCountdown();
-      if (roundId) {
+      stopCountdownInterval();
+      // Preserve server-authoritative countdown across page refreshes; clear on intentional unmount/navigation
+      if (roundId && !isPageUnloadingRef.current) {
         api.post('/api/violations/clear-countdown', { roundId, contestId }).catch(() => {});
       }
       window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [roundId, contestId, onBeforeFullscreenExit, clearReturnCountdown]);
+  }, [roundId, contestId, clearReturnCountdown, stopCountdownInterval, syncCountdownTick]);
 
-  // Event listeners for active contest
+  // Stable event listeners for active contest (never torn down on state changes or parent re-renders)
   useEffect(() => {
     if (isAdmin) return;
 
-    // 1. Fullscreen change listener
-    const handleFullscreenChange = async () => {
+    // 1. Fullscreen change listener (5-second countdown)
+    const handleFullscreenChange = () => {
       const active = document.fullscreenElement !== null;
       setIsFullscreen(active);
 
@@ -401,12 +603,12 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         }
         setFullscreenBlocked(false);
         setHasEnteredFullscreen(true);
-        // Only resolve return if not auto-submitted/locked
-        if (!isAutoSubmitted && fullscreenCount < 3 && !isTimeout) {
+        hasEnteredFullscreenRef.current = true;
+
+        if (!isAutoSubmittedRef.current && fullscreenCountRef.current < 3 && !isTimeoutRef.current) {
           handleFullscreenReturn();
         }
       } else {
-        // If participant is navigating away or component is unmounting, DO NOT treat as fullscreen violation!
         if (isNavigatingAwayRef.current || !isMountedRef.current) {
           return;
         }
@@ -417,26 +619,38 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
 
         // Debounce fullscreen exit handling by 150ms to allow popstate or unmount to register if user pressed Back
         fullscreenExitTimerRef.current = setTimeout(async () => {
-          if (isNavigatingAwayRef.current || !isMountedRef.current) {
-            return;
-          }
-          if (document.fullscreenElement !== null) {
+          fullscreenExitTimerRef.current = null;
+          if (isNavigatingAwayRef.current || !isMountedRef.current) return;
+          if (document.fullscreenElement !== null) return;
+          if (!enableFullscreen || !hasEnteredFullscreenRef.current) return;
+
+          if (isAutoSubmittedRef.current || fullscreenCountRef.current >= 3 || isTimeoutRef.current) {
+            setWarningType('FULLSCREEN_EXIT');
+            setWarningModalOpen(true);
             return;
           }
 
-          // Only trigger fullscreen exit violation if participant was previously in fullscreen
-          if (enableFullscreen && hasEnteredFullscreen) {
-            if (isAutoSubmitted || fullscreenCount >= 3 || isTimeout) {
-              setWarningType('FULLSCREEN_EXIT');
-              setWarningModalOpen(true);
-              return;
-            }
+          // If a fullscreen exit countdown is already running, sync & keep warning open without duplicating timers
+          if (
+            activeTimedKindRef.current === 'FULLSCREEN_EXIT' &&
+            countdownDeadlineRef.current !== null &&
+            countdownDeadlineRef.current > Date.now()
+          ) {
+            setWarningType('FULLSCREEN_EXIT');
+            setWarningModalOpen(true);
+            syncCountdownTick();
+            return;
+          }
 
+          if (startingFullscreenExitRef.current) return;
+          startingFullscreenExitRef.current = true;
+
+          try {
             // Best-effort autosave latest work before reporting violation to server
-            if (onBeforeFullscreenExit) {
+            if (onBeforeFullscreenExitRef.current) {
               try {
                 await Promise.race([
-                  onBeforeFullscreenExit(),
+                  onBeforeFullscreenExitRef.current(),
                   new Promise((resolve) => setTimeout(resolve, 800)),
                 ]);
               } catch (err) {
@@ -444,7 +658,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
               }
             }
 
-            if (isNavigatingAwayRef.current || !isMountedRef.current) {
+            if (isNavigatingAwayRef.current || !isMountedRef.current || document.fullscreenElement !== null) {
               return;
             }
 
@@ -452,28 +666,38 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
               message: 'Participant exited fullscreen mode',
             });
 
-            if (isNavigatingAwayRef.current || !isMountedRef.current) {
+            if (isNavigatingAwayRef.current || !isMountedRef.current || document.fullscreenElement !== null) {
               return;
             }
 
             const resData = result?.data?.data || result?.data;
-            const countFromServer = resData?.fullscreenExitCount ?? (fullscreenCount + 1);
+            const countFromServer =
+              typeof resData?.fullscreenExitCount === 'number'
+                ? resData.fullscreenExitCount
+                : result
+                ? fullscreenCountRef.current + 1
+                : fullscreenCountRef.current;
             setFullscreenCount(countFromServer);
+            fullscreenCountRef.current = countFromServer;
             setWarningType('FULLSCREEN_EXIT');
+            setActiveTimedKind('FULLSCREEN_EXIT');
             setWarningModalOpen(true);
 
             if (resData?.isAutoSubmitted || countFromServer >= 3) {
-              clearReturnCountdown();
+              clearReturnCountdown('FULLSCREEN_EXIT');
               setIsAutoSubmitted(true);
-              if (onAutoSubmit) {
-                onAutoSubmit();
+              isAutoSubmittedRef.current = true;
+              if (onAutoSubmitRef.current) {
+                onAutoSubmitRef.current();
               }
             } else {
-              // Exits 1 & 2: Start 10-second return countdown
+              // Exits 1 & 2: Start 5-second server-authoritative return countdown
               const serverDeadline = resData?.deadline;
               const deadlineMs = serverDeadline ? new Date(serverDeadline).getTime() : undefined;
-              startReturnCountdown(deadlineMs);
+              startReturnCountdown(deadlineMs, 'FULLSCREEN_EXIT');
             }
+          } finally {
+            startingFullscreenExitRef.current = false;
           }
         }, 150);
       }
@@ -484,7 +708,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       if (isNavigatingAwayRef.current || !isMountedRef.current) return;
 
       if (document.hidden) {
-        if (isAutoSubmitted || tabSwitchCount >= 3 || isTimeout) {
+        if (isAutoSubmittedRef.current || tabSwitchCountRef.current >= 3 || isTimeoutRef.current) {
           setWarningType('TAB_SWITCH');
           setActiveTimedKind('TAB_SWITCH');
           setWarningModalOpen(true);
@@ -495,17 +719,19 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
         if (isNavigatingAwayRef.current || !isMountedRef.current) return;
 
         const resData = result?.data?.data || result?.data;
-        const countFromServer = resData?.tabSwitchCount ?? (tabSwitchCount + 1);
+        const countFromServer = resData?.tabSwitchCount ?? (tabSwitchCountRef.current + 1);
         setTabSwitchCount(countFromServer);
+        tabSwitchCountRef.current = countFromServer;
         setWarningType('TAB_SWITCH');
         setActiveTimedKind('TAB_SWITCH');
         setWarningModalOpen(true);
 
         if (resData?.isAutoSubmitted || countFromServer >= 3) {
-          clearReturnCountdown();
+          clearReturnCountdown('TAB_SWITCH');
           setIsAutoSubmitted(true);
-          if (onAutoSubmit) {
-            onAutoSubmit();
+          isAutoSubmittedRef.current = true;
+          if (onAutoSubmitRef.current) {
+            onAutoSubmitRef.current();
           }
         } else {
           const serverDeadline = resData?.deadline;
@@ -513,14 +739,29 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
           startReturnCountdown(deadlineMs, 'TAB_SWITCH');
         }
       } else {
-        // Tab became visible again — resolve active TAB_SWITCH countdown with server
-        if (activeTimedKindRef.current === 'TAB_SWITCH' && !isAutoSubmitted && tabSwitchCount < 3 && !isTimeout) {
+        // Tab became visible again — sync active countdown display & resolve TAB_SWITCH countdown with server
+        if (countdownDeadlineRef.current && activeTimedKindRef.current) {
+          syncCountdownTick();
+        }
+        if (
+          activeTimedKindRef.current === 'TAB_SWITCH' &&
+          !isAutoSubmittedRef.current &&
+          tabSwitchCountRef.current < 3 &&
+          !isTimeoutRef.current
+        ) {
           handleTabReturn();
         }
       }
     };
 
-    // 3. Window blur listener -> Non-blocking Toast
+    // 3. Window focus & blur listeners
+    const handleWindowFocus = () => {
+      isPageUnloadingRef.current = false;
+      if (countdownDeadlineRef.current && activeTimedKindRef.current) {
+        syncCountdownTick();
+      }
+    };
+
     const handleWindowBlur = () => {
       if (isNavigatingAwayRef.current || !isMountedRef.current) return;
       if (document.hidden) return;
@@ -542,7 +783,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       return false;
     };
 
-    // 4. Clipboard restrictions: Paste (permitted inside authorized Round 2 / Round 3 code editors)
+    // 4. Clipboard restrictions: Paste (permitted inside authorized Round 1 / Round 3 code editors)
     const handlePaste = (e: ClipboardEvent) => {
       if (isAllowedPasteEditor(e.target)) {
         return;
@@ -566,7 +807,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       showToast('Cut operation is disabled during the contest.', 'CUT', 3000);
     };
 
-    // 7. Right-Click Context Menu restriction (permitted inside authorized Round 2 / Round 3 code editors)
+    // 7. Right-Click Context Menu restriction (permitted inside authorized Round 1 / Round 3 code editors)
     const handleContextMenu = (e: MouseEvent) => {
       if (isAllowedPasteEditor(e.target)) {
         return;
@@ -603,8 +844,9 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       }
     };
 
-    // 9. Accidental tab close warning
+    // 9. Accidental tab close / refresh warning (marks unloading so refresh preserves server countdown)
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      isPageUnloadingRef.current = true;
       e.preventDefault();
       e.returnValue = 'You have an active contest session in progress. Are you sure you want to leave?';
       return e.returnValue;
@@ -613,6 +855,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('paste', handlePaste);
     document.addEventListener('copy', handleCopy);
@@ -629,6 +872,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('paste', handlePaste);
       document.removeEventListener('copy', handleCopy);
@@ -641,13 +885,6 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     isAdmin,
     enableFullscreen,
     allowEditorPaste,
-    hasEnteredFullscreen,
-    fullscreenCount,
-    tabSwitchCount,
-    isAutoSubmitted,
-    isTimeout,
-    onBeforeFullscreenExit,
-    onAutoSubmit,
     reportViolation,
     showToast,
     triggerModalWarning,
@@ -655,13 +892,14 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
     handleTabReturn,
     startReturnCountdown,
     clearReturnCountdown,
+    syncCountdownTick,
   ]);
 
   if (isAdmin) {
     return null;
   }
 
-  // Determine modal state and copy for timed violations (FULLSCREEN_EXIT = 10s, TAB_SWITCH = 5s)
+  // Determine modal state and copy for timed violations (FULLSCREEN_EXIT = 5s, TAB_SWITCH = 5s)
   const isFullscreenViolation = warningType === 'FULLSCREEN_EXIT';
   const isTabViolation = warningType === 'TAB_SWITCH';
   const isTimedViolation = isFullscreenViolation || isTabViolation;
@@ -673,7 +911,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
 
   return (
     <>
-      {/* Floating Toasts for Minor Events (Blur, Tab Switch, Copy, Paste, Cut) */}
+      {/* Floating Toasts for Minor Events (Blur, Copy, Paste, Cut) */}
       <div className="fixed top-5 right-5 z-50 flex flex-col gap-2 pointer-events-none max-w-sm">
         {toasts.map((toast) => (
           <div
@@ -791,7 +1029,7 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
                     {isTimeout
                       ? isTabViolation
                         ? 'You did not return to the contest tab within the allowed 5 seconds. This round is now permanently locked and cannot be reopened.'
-                        : 'You did not return to fullscreen within the allowed 10 seconds. This round is now permanently locked and cannot be reopened.'
+                        : 'You did not return to fullscreen within the allowed 5 seconds. This round is now permanently locked and cannot be reopened.'
                       : isTabViolation
                       ? 'You have exceeded the maximum of 2 allowed tab-switch warnings (Violation #3). This round is now permanently locked and cannot be reopened.'
                       : 'You have exceeded the maximum of 2 allowed fullscreen warnings (Violation #3). This round is now permanently locked and cannot be reopened.'}
@@ -801,20 +1039,20 @@ export const AntiCheatGuard: React.FC<AntiCheatGuardProps> = ({
                 <p className="text-center font-medium">
                   {isTabViolation
                     ? 'Warning: You switched away from the contest tab again. One more tab switch will automatically submit your round. Return to the contest tab within 5 seconds to continue.'
-                    : 'Warning: You exited fullscreen mode again. One more fullscreen exit will automatically submit your round. Return to fullscreen within 10 seconds to continue.'}
+                    : 'Warning: You exited fullscreen mode again. One more fullscreen exit will automatically submit your round. Return to fullscreen within 5 seconds to continue.'}
                 </p>
               ) : isWarning1 ? (
                 <p className="text-center font-medium">
                   {isTabViolation
                     ? 'Warning: You switched away from the contest tab. Please return to the contest tab within 5 seconds to continue the contest.'
-                    : 'Warning: You exited fullscreen mode. Please return to fullscreen within 10 seconds to continue the contest.'}
+                    : 'Warning: You exited fullscreen mode. Please return to fullscreen within 5 seconds to continue the contest.'}
                 </p>
               ) : (
                 <p className="text-center font-medium">{warningMessage}</p>
               )}
             </div>
 
-            {/* Return Countdown Widget for Warnings 1 & 2 (10s Fullscreen, 5s Tab Switch) */}
+            {/* Return Countdown Widget for Warnings 1 & 2 (5s Fullscreen, 5s Tab Switch) */}
             {!isFinalViolation && isTimedViolation && (
               <div className="bg-[#0b0d1e] p-4 rounded-2xl border border-rose-500/30 text-center space-y-2">
                 <div className="flex items-center justify-center gap-2 text-rose-400">

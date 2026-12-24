@@ -1,7 +1,7 @@
 /**
  * Preset Question Templates conforming to the requested structure:
- * - Round 1: Multi-Language Optimization Programming Challenges (Python, C, C++, Java)
- * - Round 2: 4 Problems with pre-given jumbled / buggy code
+ * - Round 1: 4 Problems with pre-given jumbled / buggy code
+ * - Round 2: Multi-Language Optimization Programming Challenges (Python, C, C++, Java)
  * - Round 3: 3 Scenarios with detailed description, constraints & test suites
  */
 
@@ -29,7 +29,7 @@ function buildLargeArrayInput(n: number, targetOffset: number): { input: string;
   };
 }
 
-export function getRound1Templates() {
+export function getRound2Templates() {
   const perfCase1 = buildLargeArrayInput(2000, 1);
 
   return [
@@ -410,10 +410,10 @@ int main(void) {
   ];
 }
 
-export function getRound2Templates() {
+export function getRound1Templates() {
   return [
     {
-      title: 'Round 2 - Challenge #1: Jumbled QuickSelect Reassembly',
+      title: 'Round 1 - Challenge #1: Jumbled QuickSelect Reassembly',
       description: '### Objective\nThe function `findKthLargest(nums, k)` is intended to return the k-th largest element using an in-place partition. However, the code lines have been jumbled and swapped!\n\n### Pre-given Jumbled Code Snippet:\n```python\ndef findKthLargest(nums, k):\n    nums[i], nums[right] = nums[right], nums[i]\n    pivot = nums[right]\n    # Jumbled lines below:\n    if p > target: return quickSelect(left, p - 1)\n    for j in range(left, right):\n    target = len(nums) - k\n    p = partition(left, right)\n    def quickSelect(left, right):\n```\n\nReconstruct and correct the code to pass all test cases.',
       type: 'JUMBLED',
       difficulty: 'MEDIUM',
@@ -445,7 +445,7 @@ if input_data:
       ],
     },
     {
-      title: 'Round 2 - Challenge #2: Bug Extermination - Two Sum II Sorted',
+      title: 'Round 1 - Challenge #2: Bug Extermination - Two Sum II Sorted',
       description: '### Objective\nGiven a 1-indexed array of integers `numbers` that is already sorted in non-decreasing order, find two numbers such that they add up to a specific `target` number.\n\n### Pre-given Buggy Code Snippet:\n```python\ndef twoSum(numbers, target):\n    l, r = 0, len(numbers)\n    while l <= r:\n        s = numbers[l] + numbers[r] # IndexError: index out of range\n        if s == target:\n            return [l, r] # 0-indexed bug!\n        elif s < target:\n            r -= 1 # Swapped pointer movement bug!\n        else:\n            l += 1\n```\n\nFix all bugs and return the 1-indexed pair `[index1, index2]`.',
       type: 'DEBUGGING',
       difficulty: 'MEDIUM',
@@ -480,7 +480,7 @@ if data:
       ],
     },
     {
-      title: 'Round 2 - Challenge #3: Jumbled Valid Parentheses Decoder',
+      title: 'Round 1 - Challenge #3: Jumbled Valid Parentheses Decoder',
       description: '### Objective\nGiven a string `s` containing just the characters `(`, `)`, `{`, `}`, `[` and `]`, determine if the input string is valid.\n\n### Pre-given Jumbled Code Snippet:\n```python\n# Scrambled stack processing:\nif char in mapping:\nstack.append(char)\nelif not stack or mapping[char] != stack.pop():\nmapping = {\')\': \'(\', \'}\': \'{\', \']\': \'[\'}\nreturn not stack\n```\n\nReorder the statements and handle empty stacks properly.',
       type: 'JUMBLED',
       difficulty: 'MEDIUM',
@@ -508,7 +508,7 @@ if line:
       ],
     },
     {
-      title: 'Round 2 - Challenge #4: Bug Extermination - Binary Tree Level Order',
+      title: 'Round 1 - Challenge #4: Bug Extermination - Binary Tree Level Order',
       description: '### Objective\nReconstruct a breadth-first level order traversal. The developer left an infinite loop bug where child nodes are pushed to the queue without advancing the parent index.',
       type: 'DEBUGGING',
       difficulty: 'HARD',

@@ -186,8 +186,8 @@ model Question {
   initialCode            String?          // Starter code or jumbled snippet
   expectedOutput         String?          // For output prediction / debugging
   constraints            String?
-  inputFormat            String?          // Round 1 optimization input specification
-  outputFormat           String?          // Round 1 optimization output specification
+  inputFormat            String?          // Round 2 optimization input specification
+  outputFormat           String?          // Round 2 optimization output specification
   initialTimeComplexity  String?          // e.g. O(n^3)
   targetTimeComplexity   String?          // e.g. O(n)
   initialSpaceComplexity String?          // optional e.g. O(n^2)

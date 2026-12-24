@@ -17,8 +17,8 @@ const TIMER_CONFIG: Record<
   }
 > = {
   FULLSCREEN_EXIT: {
-    durationMs: 10_000,
-    countdownSeconds: 10,
+    durationMs: 5_000,
+    countdownSeconds: 5,
     reason: 'AUTOMATIC_FULLSCREEN_VIOLATION',
     label: 'Fullscreen',
     resumedMessage: 'Fullscreen restored within allowed time. Contest resumed.',
@@ -238,7 +238,7 @@ export class FullscreenTimerService {
   }
 
   /**
-   * Start 10-second countdown for a participant who exited fullscreen.
+   * Start 5-second countdown for a participant who exited fullscreen.
    */
   static startCountdown(
     userId: string,
@@ -264,7 +264,7 @@ export class FullscreenTimerService {
   }
 
   /**
-   * Cancel countdown if participant returns to fullscreen within 10 seconds.
+   * Cancel countdown if participant returns to fullscreen within 5 seconds.
    */
   static async resolveFullscreen(
     userId: string,
@@ -284,7 +284,7 @@ export class FullscreenTimerService {
   }
 
   /**
-   * Explicit client timeout trigger when 10-second fullscreen countdown reaches 0.
+   * Explicit client timeout trigger when 5-second fullscreen countdown reaches 0.
    */
   static async handleTimeout(
     userId: string,
@@ -341,7 +341,7 @@ export class FullscreenTimerService {
     userId: string,
     roundId: string,
     kind: ViolationTimerKind = 'FULLSCREEN_EXIT'
-  ): { active: boolean; deadline?: string; remainingSeconds?: number } {
+  ): { active: boolean; kind?: ViolationTimerKind; deadline?: string; remainingSeconds?: number } {
     const key = this.getKey(userId, roundId, kind);
     const entry = this.activeTimers.get(key);
     if (!entry) return { active: false };
@@ -353,8 +353,30 @@ export class FullscreenTimerService {
 
     return {
       active: true,
+      kind,
       deadline: new Date(entry.deadline).toISOString(),
       remainingSeconds: Math.ceil(remainingMs / 1000),
     };
+  }
+
+  /**
+   * Get the most urgent active countdown across both FULLSCREEN_EXIT and TAB_SWITCH
+   * so clients can rehydrate cleanly after refresh or reconnect.
+   */
+  static getAnyActiveCountdown(
+    userId: string,
+    roundId: string
+  ): { active: boolean; kind?: ViolationTimerKind; deadline?: string; remainingSeconds?: number } {
+    const fs = this.getActiveCountdown(userId, roundId, 'FULLSCREEN_EXIT');
+    const tab = this.getActiveCountdown(userId, roundId, 'TAB_SWITCH');
+
+    if (fs.active && tab.active) {
+      const fsTime = new Date(fs.deadline!).getTime();
+      const tabTime = new Date(tab.deadline!).getTime();
+      return fsTime <= tabTime ? fs : tab;
+    }
+    if (fs.active) return fs;
+    if (tab.active) return tab;
+    return { active: false };
   }
 }

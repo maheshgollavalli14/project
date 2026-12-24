@@ -387,8 +387,8 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
     });
   });
 
-  describe('FEATURE 4 — Tab-Switch 5-Second Countdown (Preserving 10-Second Fullscreen Countdown)', () => {
-    it('enforces 5s server countdown for TAB_SWITCH, preserves 10s FULLSCREEN_EXIT, supports timely return, and auto-submits on timeout or 3rd strike', async () => {
+  describe('FEATURE 4 — Tab-Switch 5-Second Countdown & 5-Second Fullscreen Countdown', () => {
+    it('enforces 5s server countdown for TAB_SWITCH and 5s FULLSCREEN_EXIT, supports timely return, and auto-submits on timeout or 3rd strike', async () => {
       const loginTab = await request(app)
         .post('/api/auth/login')
         .send({ email: emailTab, password: initialPassword });
@@ -401,13 +401,13 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
         .set('Authorization', `Bearer ${tokenTab}`);
       expect(roundRes.status).toBe(200);
 
-      // Fullscreen exit MUST remain 10 seconds
+      // Fullscreen exit MUST be 5 seconds
       const fsViolation = await request(app)
         .post('/api/violations')
         .set('Authorization', `Bearer ${tokenTab}`)
         .send({ contestId, roundId: round2Id, type: 'FULLSCREEN_EXIT' });
       expect(fsViolation.status).toBe(201);
-      expect(fsViolation.body.data.countdownSeconds).toBe(10);
+      expect(fsViolation.body.data.countdownSeconds).toBe(5);
 
       const fsReturn = await request(app)
         .post('/api/violations/fullscreen-return')
@@ -713,7 +713,7 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
       expect(q2.savedState).toBeNull();
     });
 
-    it('enables paste & context menu only inside authorized Round 2 and Round 3 code editors while keeping Round 1 and external copy/paste locked', () => {
+    it('enables paste & context menu only inside authorized Round 1 and Round 3 code editors while keeping Round 2 and external copy/paste locked', () => {
       const codeEditorSrc = fs.readFileSync(path.join(clientRoot, 'components/CodeEditor.tsx'), 'utf8');
       const guardSrc = fs.readFileSync(path.join(clientRoot, 'components/AntiCheatGuard.tsx'), 'utf8');
       const round1Src = fs.readFileSync(path.join(clientRoot, 'pages/contest/Round1.tsx'), 'utf8');
@@ -727,16 +727,16 @@ describe('CODEBREAK Enhancements: Device Transfer, UI Audit, 5s Tab Countdown, S
       expect(guardSrc).toContain('allowEditorPaste = false');
       expect(guardSrc).toContain("closest('[data-allow-code-paste=\"true\"]')");
       expect(guardSrc).toContain('TAB_SWITCH: 5');
-      expect(guardSrc).toContain('FULLSCREEN_EXIT: 10');
+      expect(guardSrc).toContain('FULLSCREEN_EXIT: 5');
 
-      expect(round2Src).toContain('allowEditorPaste={true}');
-      expect(round2Src).toContain('allowPaste={true}');
+      expect(round1Src).toContain('allowEditorPaste={true}');
+      expect(round1Src).toContain('allowPaste={true}');
 
       expect(round3Src).toContain('allowEditorPaste={true}');
       expect(round3Src).toContain('allowPaste={true}');
 
-      expect(round1Src).not.toContain('allowEditorPaste={true}');
-      expect(round1Src).not.toContain('allowPaste={true}');
+      expect(round2Src).not.toContain('allowEditorPaste={true}');
+      expect(round2Src).not.toContain('allowPaste={true}');
     });
   });
 });

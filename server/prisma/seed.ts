@@ -157,14 +157,14 @@ async function main() {
     },
   });
 
-  // Round 1: Multi-Language Code Optimization
+  // Round 1: Jumbled Code & Debugging Arena
   const round1 = await prisma.contestRound.create({
     data: {
       contestId: contest.id,
       roundNumber: 1,
-      title: 'Round 1: Multi-Language Code Optimization',
-      description: 'Optimize existing inefficient algorithms across Python, C, C++, and Java while preserving exact functional correctness.',
-      type: RoundType.OPTIMIZATION,
+      title: 'Round 1: Jumbled Code & Debugging Arena',
+      description: 'Identify logic bugs, restore scrambled algorithmic blocks, and satisfy strict edge constraints.',
+      type: RoundType.DEBUGGING_JUMBLED,
       startTime: now,
       endTime: new Date(now.getTime() + 60 * 60 * 1000), // 60 mins from now
       durationMinutes: 45,
@@ -172,14 +172,14 @@ async function main() {
     },
   });
 
-  // Round 2: Jumbled Code & Debugging Arena
+  // Round 2: Algorithmic Optimization Arena
   const round2 = await prisma.contestRound.create({
     data: {
       contestId: contest.id,
       roundNumber: 2,
-      title: 'Round 2: Jumbled Code & Debugging Arena',
-      description: 'Identify logic bugs, restore scrambled algorithmic blocks, and satisfy strict edge constraints.',
-      type: RoundType.DEBUGGING_JUMBLED,
+      title: 'Round 2: Algorithmic Optimization Arena',
+      description: 'Optimize existing inefficient algorithms across Python, C, C++, and Java while preserving exact functional correctness.',
+      type: RoundType.OPTIMIZATION,
       startTime: new Date(now.getTime() + 90 * 60 * 1000),
       endTime: new Date(now.getTime() + 150 * 60 * 1000),
       durationMinutes: 60,
@@ -204,99 +204,11 @@ async function main() {
 
   console.log('✓ Contest & 3 rounds created');
 
-  // 5. Questions for Round 1
-  // Q1: MCQ (Bitwise)
-  const q1 = await prisma.question.create({
-    data: {
-      roundId: round1.id,
-      orderNumber: 1,
-      title: 'Bitwise Optimization Analysis',
-      description: 'What is the time complexity and result of the operation `x & (x - 1)` for an integer `x`?',
-      type: QuestionType.MCQ,
-      difficulty: Difficulty.EASY,
-      points: 10,
-      options: {
-        create: [
-          { orderNumber: 1, text: 'O(1) time — Clears the lowest set bit in x', isCorrect: true, explanation: 'Subtracting 1 flips all bits after the lowest set bit, so bitwise AND cancels out the lowest set bit in O(1).' },
-          { orderNumber: 2, text: 'O(log n) time — Checks if x is odd', isCorrect: false },
-          { orderNumber: 3, text: 'O(n) time — Reverses the binary representation', isCorrect: false },
-          { orderNumber: 4, text: 'O(1) time — Multiplies x by 2', isCorrect: false },
-        ],
-      },
-    },
-  });
-
-  // Q2: Output Prediction (Python scope & mutability)
-  const q2 = await prisma.question.create({
-    data: {
-      roundId: round1.id,
-      orderNumber: 2,
-      title: 'Python Closure & Default Mutable Argument',
-      description: 'Analyze the following Python snippet and determine the exact console output:\n\n```python\ndef append_to(element, target=[]):\n    target.append(element)\n    return target\n\nlist1 = append_to(10)\nlist2 = append_to(20, [])\nlist3 = append_to(30)\nprint(list1, list2, list3)\n```',
-      type: QuestionType.OUTPUT_PREDICTION,
-      difficulty: Difficulty.MEDIUM,
-      points: 15,
-      expectedOutput: '[10, 30] [20] [10, 30]',
-      options: {
-        create: [
-          { orderNumber: 1, text: '[10, 30] [20] [10, 30]', isCorrect: true, explanation: 'Default arguments in Python are evaluated once at function definition time, so list1 and list3 share the same list instance.' },
-          { orderNumber: 2, text: '[10] [20] [30]', isCorrect: false },
-          { orderNumber: 3, text: '[10, 20, 30] [20] [10, 20, 30]', isCorrect: false },
-          { orderNumber: 4, text: 'TypeError: target cannot be mutable', isCorrect: false },
-        ],
-      },
-    },
-  });
-
-  // Q3: Simple Coding (Two Sum / Difference)
-  const q3 = await prisma.question.create({
-    data: {
-      roundId: round1.id,
-      orderNumber: 3,
-      title: 'Target Pair Finder',
-      description: 'Given an array of integers `nums` and an integer `target`, return indices of the two numbers such that they add up to `target`. Assume each input has exactly one solution.\n\nInput Format:\nLine 1: N (number of elements)\nLine 2: N space-separated integers\nLine 3: Target integer\n\nOutput Format:\nTwo space-separated indices sorted in ascending order.',
-      type: QuestionType.CODING,
-      difficulty: Difficulty.EASY,
-      points: 25,
-      initialCode: `import sys
-
-def solve():
-    lines = sys.stdin.read().split()
-    if not lines:
-        return
-    n = int(lines[0])
-    nums = [int(x) for x in lines[1:n+1]]
-    target = int(lines[n+1])
-    
-    # Write your solution here
-    seen = {}
-    for i, val in enumerate(nums):
-        diff = target - val
-        if diff in seen:
-            print(f"{seen[diff]} {i}")
-            return
-        seen[val] = i
-
-if __name__ == '__main__':
-    solve()
-`,
-      constraints: '2 <= N <= 10^5, -10^9 <= nums[i] <= 10^9',
-      testCases: {
-        create: [
-          { input: "4\n2 7 11 15\n9", expectedOutput: "0 1", isPublic: true, weight: 1 },
-          { input: "3\n3 2 4\n6", expectedOutput: "1 2", isPublic: true, weight: 1 },
-          { input: "5\n1 5 3 7 9\n12", expectedOutput: "2 4", isPublic: false, weight: 2 },
-          { input: "6\n-3 4 3 90 2 1\n0", expectedOutput: "0 2", isPublic: false, weight: 2 },
-        ],
-      },
-    },
-  });
-
-  // 6. Questions for Round 2: Jumbled & Debugging
-  // Q4: Debugging (Binary Search with integer overflow bug)
+  // 5. Questions for Round 1: Jumbled & Debugging
+  // Q1: Debugging (Binary Search with integer overflow bug)
   const q4 = await prisma.question.create({
     data: {
-      roundId: round2.id,
+      roundId: round1.id,
       orderNumber: 1,
       title: 'Fix The Binary Search',
       description: 'The given code attempts to find the first occurrence of an integer `target` in a sorted array. However, it contains an off-by-one bug and potential infinite loop on boundary conditions. Debug and repair the implementation so all test cases pass.',
@@ -346,10 +258,10 @@ if __name__ == '__main__':
     },
   });
 
-  // Q5: Jumbled Code (Valid Palindrome after deleting at most one character)
+  // Q2: Jumbled Code (Valid Palindrome after deleting at most one character)
   const q5 = await prisma.question.create({
     data: {
-      roundId: round2.id,
+      roundId: round1.id,
       orderNumber: 2,
       title: 'Unscramble: Almost Palindrome',
       description: 'The logic to check if a string can become a palindrome by removing at most one character has been scrambled. Reorder the blocks and output `YES` or `NO`.',
@@ -399,6 +311,64 @@ if __name__ == '__main__':
           { input: "abca", expectedOutput: "YES", isPublic: true, weight: 1 },
           { input: "abcde", expectedOutput: "NO", isPublic: false, weight: 2 },
           { input: "deeee", expectedOutput: "YES", isPublic: false, weight: 2 },
+        ],
+      },
+    },
+  });
+
+  // 6. Questions for Round 2: Algorithmic Optimization Arena
+  const q3 = await prisma.question.create({
+    data: {
+      roundId: round2.id,
+      orderNumber: 1,
+      title: 'Target Pair Count Optimization',
+      description: 'Given an integer array `nums` of length `N` and an integer `target`, optimize the starter O(n^2) solution to count index pairs (i < j) with `nums[i] + nums[j] == target` in O(n) time.',
+      type: QuestionType.OPTIMIZATION,
+      difficulty: Difficulty.EASY,
+      points: 30,
+      timeLimitMs: 1500,
+      memoryLimitMb: 128,
+      inputFormat: 'Line 1: two space-separated integers N and target.\nLine 2: N space-separated integers.',
+      outputFormat: 'Single integer: count of pairs (i < j) whose sum equals target.',
+      constraints: '2 <= N <= 10^5, -10^6 <= nums[i], target <= 10^6',
+      initialTimeComplexity: 'O(n^2)',
+      targetTimeComplexity: 'O(n)',
+      initialSpaceComplexity: 'O(1)',
+      targetSpaceComplexity: 'O(n)',
+      allowedLanguages: 'python,c,cpp,java',
+      initialCode: `import sys
+
+def count_pairs(nums, target):
+    count = 0
+    n = len(nums)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if nums[i] + nums[j] == target:
+                count += 1
+    return count
+
+data = sys.stdin.read().split()
+if data:
+    n, target = int(data[0]), int(data[1])
+    nums = [int(x) for x in data[2:2+n]]
+    print(count_pairs(nums, target))
+`,
+      starterCodes: {
+        python: `import sys\n\ndef count_pairs(nums, target):\n    count = 0\n    n = len(nums)\n    for i in range(n):\n        for j in range(i + 1, n):\n            if nums[i] + nums[j] == target:\n                count += 1\n    return count\n\ndata = sys.stdin.read().split()\nif data:\n    n, target = int(data[0]), int(data[1])\n    nums = [int(x) for x in data[2:2+n]]\n    print(count_pairs(nums, target))\n`,
+        c: `#include <stdio.h>\n#include <stdlib.h>\nint main(void){int n;long long t;if(scanf("%d %lld",&n,&t)!=2)return 0;long long *a=malloc((size_t)n*sizeof(long long));for(int i=0;i<n;i++)scanf("%lld",&a[i]);long long c=0;for(int i=0;i<n;i++)for(int j=i+1;j<n;j++)if(a[i]+a[j]==t)c++;printf("%lld\\n",c);free(a);return 0;}\n`,
+        cpp: `#include <iostream>\n#include <vector>\nusing namespace std;\nint main(){int n;long long t;if(!(cin>>n>>t))return 0;vector<long long>a(n);for(int i=0;i<n;i++)cin>>a[i];long long c=0;for(int i=0;i<n;i++)for(int j=i+1;j<n;j++)if(a[i]+a[j]==t)c++;cout<<c<<"\\n";return 0;}\n`,
+        java: `import java.util.*;import java.io.*;\npublic class Main{public static void main(String[]args)throws Exception{BufferedReader br=new BufferedReader(new InputStreamReader(System.in));StringTokenizer st=new StringTokenizer(br.readLine());int n=Integer.parseInt(st.nextToken());long t=Long.parseLong(st.nextToken());long[]a=new long[n];int idx=0;while(idx<n){if(!st.hasMoreTokens())st=new StringTokenizer(br.readLine());a[idx++]=Long.parseLong(st.nextToken());}long c=0;for(int i=0;i<n;i++)for(int j=i+1;j<n;j++)if(a[i]+a[j]==t)c++;System.out.println(c);}}\n`,
+      },
+      hints: [
+        { order: 1, text: 'Store seen element frequencies while iterating once.', penalty: 5 },
+        { order: 2, text: 'Use a hash map to look up complements (target - x) in O(1) average time.', penalty: 10 },
+        { order: 3, text: 'Add freq[target - x] before incrementing freq[x].', penalty: 15 },
+      ],
+      testCases: {
+        create: [
+          { input: '5 6\n1 5 7 -1 5', expectedOutput: '3', isPublic: true, weight: 1, inputSize: 5, isPerformance: false },
+          { input: '4 4\n2 2 2 2', expectedOutput: '6', isPublic: true, weight: 1, inputSize: 4, isPerformance: false },
+          { input: '6 10\n3 7 3 7 5 5', expectedOutput: '5', isPublic: false, weight: 2, inputSize: 6, isPerformance: false },
         ],
       },
     },
@@ -523,13 +493,13 @@ if __name__ == '__main__':
   // 9. Create Sample Submissions & Scores
   await prisma.submission.create({
     data: {
-      questionId: q3.id,
+      questionId: q4.id,
       userId: ind1.id,
       roundId: round1.id,
       language: 'python',
-      code: q3.initialCode || '',
+      code: q4.initialCode || '',
       status: SubmissionStatus.ACCEPTED,
-      score: 25,
+      score: 30,
       runtimeMs: 42,
       memoryKb: 14200,
       passedTests: 4,
@@ -539,13 +509,13 @@ if __name__ == '__main__':
 
   await prisma.submission.create({
     data: {
-      questionId: q3.id,
+      questionId: q4.id,
       userId: ind4.id,
       roundId: round1.id,
       language: 'python',
-      code: q3.initialCode || '',
+      code: q4.initialCode || '',
       status: SubmissionStatus.ACCEPTED,
-      score: 25,
+      score: 30,
       runtimeMs: 38,
       memoryKb: 14100,
       passedTests: 4,

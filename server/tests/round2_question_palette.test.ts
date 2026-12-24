@@ -18,7 +18,7 @@ interface Question {
 }
 
 /**
- * Exactly mirrors Round 2's isQuestionAttempted implementation from client/src/pages/contest/Round2.tsx
+ * Exactly mirrors Round 1's (Jumbled Code & Debugging) isQuestionAttempted implementation from client/src/pages/contest/Round1.tsx
  */
 function createRound2AttemptEvaluator(
   currentIndex: number,

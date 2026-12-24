@@ -38,7 +38,7 @@ export const Rules: React.FC = () => {
           <ul className="space-y-2 text-xs sm:text-sm text-slate-300 list-disc list-inside leading-relaxed">
             <li>The contest arena operates in secured browser fullscreen mode.</li>
             <li>Exiting fullscreen, switching tabs, or losing window focus is detected in real time and recorded in the server-side integrity log.</li>
-            <li>Clipboard operations outside authorized Round 2 and Round 3 code editors are restricted to ensure fair problem solving.</li>
+            <li>Clipboard operations outside authorized Round 1 and Round 3 code editors are restricted to ensure fair problem solving.</li>
           </ul>
         </GlassCard>
 

@@ -111,7 +111,7 @@ export const AdminQualification: React.FC = () => {
             Promotion Engine Configuration
           </h2>
           <p className="text-xs text-slate-400 mb-6 leading-relaxed">
-            The qualification engine evaluates cumulative points, total solved problems, and penalty seconds across Round 1 (MCQ & Speed coding) and Round 2 (Code Reconstruction & Debugging). Top performers will be granted access to the Round 3 Workstation.
+            The qualification engine evaluates cumulative points, total solved problems, and penalty seconds across Round 1 (Jumbled Code & Debugging) and Round 2 (Algorithmic Optimization). Top performers will be granted access to the Round 3 Workstation.
           </p>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 bg-slate-900/60 p-4 rounded-xl border border-purple-500/20">

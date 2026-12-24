@@ -187,7 +187,7 @@ export class ContestService {
             continue;
           }
         } else if (question.type === 'JUMBLED' || question.type === 'DEBUGGING' || question.type === 'CODING') {
-          // In Round 2 / coding rounds: do not submit unmodified starter code or blank code
+          // In Jumbled / Debugging / coding rounds: do not submit unmodified starter code or blank code
           if (question.initialCode && normalize(effectiveCode) === normalize(question.initialCode)) {
             continue;
           }

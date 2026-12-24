@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { api } from '../../services/api.js';
 import { useContestSocket } from '../../services/socket.js';
 import { useAuthStore } from '../../stores/authStore.js';
@@ -98,6 +98,22 @@ export const Round3: React.FC = () => {
   }, []);
 
   const currentQ = questions[currentIndex];
+
+  // Keep latest draft state in refs so AntiCheatGuard callbacks stay referentially stable
+  const latestStateRef = useRef({ currentQ, code, language });
+  latestStateRef.current = { currentQ, code, language };
+
+  const handleBeforeFullscreenExit = useCallback(async () => {
+    const { currentQ: q, code: c, language: l } = latestStateRef.current;
+    if (q) {
+      await api.post(`/api/questions/${q.id}/save`, { code: c, language: l }).catch(() => {});
+    }
+  }, []);
+
+  const handleAutoSubmit = useCallback(() => {
+    setSubmissionComplete(true);
+    setTimeout(() => navigate('/dashboard'), 2500);
+  }, [navigate]);
 
   // Debounced autosave effect for code changes (skips duplicate unchanged payloads)
   useEffect(() => {
@@ -345,15 +361,8 @@ export const Round3: React.FC = () => {
           questionId={currentQ?.id}
           allowEditorPaste={true}
           initialExitCount={(round as any).fullscreenExitCount || 0}
-          onBeforeFullscreenExit={async () => {
-            if (currentQ) {
-              await api.post(`/api/questions/${currentQ.id}/save`, { code, language }).catch(() => {});
-            }
-          }}
-          onAutoSubmit={() => {
-            setSubmissionComplete(true);
-            setTimeout(() => navigate('/dashboard'), 2500);
-          }}
+          onBeforeFullscreenExit={handleBeforeFullscreenExit}
+          onAutoSubmit={handleAutoSubmit}
         />
       )}
 

@@ -364,7 +364,7 @@ export class AdminController {
   }
 
   /**
-   * Seed round questions from predefined templates (Round 1: 25 bits + 2 outputs; Round 2: 4 jumbled; Round 3: 3 scenarios)
+   * Seed round questions from predefined templates (Round 1: 4 jumbled/debugging; Round 2: 3 optimization; Round 3: 3 scenarios)
    */
   static async seedRoundTemplate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
@@ -397,14 +397,23 @@ export class AdminController {
         await prisma.contestRound.update({
           where: { id: round.id },
           data: {
-            title: 'Round 1: Algorithmic Optimization Arena',
+            title: 'Round 1: Jumbled Code & Debugging Arena',
+            description:
+              'Identify logic bugs, restore scrambled algorithmic blocks, and satisfy strict edge constraints.',
+            type: 'DEBUGGING_JUMBLED',
+          },
+        });
+      } else if (num === 2) {
+        templates = getRound2Templates();
+        await prisma.contestRound.update({
+          where: { id: round.id },
+          data: {
+            title: 'Round 2: Algorithmic Optimization Arena',
             description:
               'Refactor working but inefficient starter programs to achieve target time and space efficiency across enabled languages.',
             type: 'OPTIMIZATION',
           },
         });
-      } else if (num === 2) {
-        templates = getRound2Templates();
       } else if (num === 3) {
         templates = getRound3Templates();
       }

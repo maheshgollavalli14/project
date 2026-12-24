@@ -260,7 +260,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             readOnly: readOnly,
             automaticLayout: true,
             padding: { top: 12, bottom: 12 },
-            contextmenu: Boolean(allowPaste && !readOnly), // Allow right-click Paste in authorized Round 2/3 editors
+            contextmenu: Boolean(allowPaste && !readOnly), // Allow right-click Paste in authorized Round 1/3 editors
           }}
         />
       </div>

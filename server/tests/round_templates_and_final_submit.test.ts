@@ -51,9 +51,9 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
     round2Id = r2!.id;
     round3Id = r3!.id;
 
-    // Make Round 1 active
+    // Make Round 2 active for optimization submission test
     await prisma.contestRound.update({
-      where: { id: round1Id },
+      where: { id: round2Id },
       data: {
         status: 'ACTIVE',
         startTime: new Date(Date.now() - 5 * 60 * 1000),
@@ -62,7 +62,7 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
     });
   });
 
-  it('1. Admin seeds Round 1 Template Pack (3 Multi-Language Optimization Problems)', async () => {
+  it('1. Admin seeds Round 1 Template Pack (4 Jumbled & Buggy Problems)', async () => {
     const res = await request(app)
       .post('/api/admin/questions/seed-template')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -70,11 +70,33 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
+    expect(res.body.data.createdCount).toBe(4);
+
+    const questions = await prisma.question.findMany({
+      where: { roundId: round1Id },
+      include: { testCases: true },
+    });
+    expect(questions.length).toBe(4);
+    for (const q of questions) {
+      expect(['JUMBLED', 'DEBUGGING']).toContain(q.type);
+      expect(q.testCases.length).toBeGreaterThanOrEqual(2);
+      expect(q.initialCode).toBeTruthy();
+    }
+  });
+
+  it('2. Admin seeds Round 2 Template Pack (3 Multi-Language Optimization Problems)', async () => {
+    const res = await request(app)
+      .post('/api/admin/questions/seed-template')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ roundNumber: 2, clearExisting: true });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
     expect(res.body.data.createdCount).toBe(3);
 
     // Verify in DB
     const questions = await prisma.question.findMany({
-      where: { roundId: round1Id },
+      where: { roundId: round2Id },
       include: { testCases: true },
       orderBy: { orderNumber: 'asc' },
     });
@@ -88,28 +110,6 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
       expect(q.testCases.length).toBeGreaterThanOrEqual(3);
       expect(q.starterCodes).toBeTruthy();
       expect(q.hints).toBeTruthy();
-    }
-  });
-
-  it('2. Admin seeds Round 2 Template Pack (4 Jumbled & Buggy Problems)', async () => {
-    const res = await request(app)
-      .post('/api/admin/questions/seed-template')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ roundNumber: 2, clearExisting: true });
-
-    expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data.createdCount).toBe(4);
-
-    const questions = await prisma.question.findMany({
-      where: { roundId: round2Id },
-      include: { testCases: true },
-    });
-    expect(questions.length).toBe(4);
-    for (const q of questions) {
-      expect(['JUMBLED', 'DEBUGGING']).toContain(q.type);
-      expect(q.testCases.length).toBeGreaterThanOrEqual(2);
-      expect(q.initialCode).toBeTruthy();
     }
   });
 
@@ -135,7 +135,7 @@ describe('Round Templates Seeding & Final Submit Integration Suite', () => {
     }
   });
 
-  it('4. Participant submits valid optimized Python solution to Round 1 problem -> ACCEPTED in DB, SUBMITTED to participant', async () => {
+  it('4. Participant submits valid optimized Python solution to Round 2 problem -> ACCEPTED in DB, SUBMITTED to participant', async () => {
     const optimalPython = `import sys
 from collections import Counter
 
@@ -177,7 +177,7 @@ if __name__ == '__main__':
     expect(sub?.score).toBeGreaterThan(0);
   });
 
-  it('5. Duplicate submission on locked Round 1 optimization question is rejected with 409', async () => {
+  it('5. Duplicate submission on locked Round 2 optimization question is rejected with 409', async () => {
     const res = await request(app)
       .post(`/api/questions/${optQuestionId}/submit`)
       .set('Authorization', `Bearer ${participantToken}`)
@@ -189,7 +189,7 @@ if __name__ == '__main__':
 
   it('6. Participant clicks Final Submit -> Round finalized and locks released', async () => {
     const res = await request(app)
-      .post(`/api/rounds/${round1Id}/finalize`)
+      .post(`/api/rounds/${round2Id}/finalize`)
       .set('Authorization', `Bearer ${participantToken}`);
 
     expect(res.status).toBe(200);

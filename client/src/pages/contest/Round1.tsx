@@ -1,96 +1,38 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { api } from '../../services/api.js';
 import { useContestSocket } from '../../services/socket.js';
+import { useAuthStore } from '../../stores/authStore.js';
 import { useContestStore } from '../../stores/contestStore.js';
-import { Question, ContestRound, OptimizationHint } from '../../types/index.js';
+import { Question, ContestRound } from '../../types/index.js';
 import { GlassCard } from '../../components/ui/GlassCard.js';
 import { Timer } from '../../components/ui/Timer.js';
 import { QuestionNavigator } from '../../components/QuestionNavigator.js';
 import { CodeEditor } from '../../components/CodeEditor.js';
 import { AntiCheatGuard } from '../../components/AntiCheatGuard.js';
-import { GradientButton } from '../../components/ui/GradientButton.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
-import {
-  Bookmark,
-  Save,
-  CheckCircle2,
-  ArrowLeft,
-  ArrowRight,
-  Clock,
-  ShieldAlert,
-  CheckSquare,
-  Gauge,
-  Lightbulb,
-  Lock,
-  Code2,
-  ChevronDown,
-  ChevronUp,
-  Play,
-  Send,
-} from 'lucide-react';
+import { GradientButton } from '../../components/ui/GradientButton.js';
+import { Bug, Puzzle, Play, Send, CheckCircle2, XCircle, ArrowLeft, ArrowRight, Clock, ShieldAlert, CheckSquare } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import confetti from 'canvas-confetti';
 import { FinalSubmitModal } from '../../components/FinalSubmitModal.js';
-
-const getAllowedLanguages = (q?: Question): string[] => {
-  if (!q) return ['python'];
-  if (Array.isArray(q.allowedLanguageList) && q.allowedLanguageList.length > 0) {
-    return q.allowedLanguageList;
-  }
-  const parsed = String(q.allowedLanguages || '')
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter((s) => ['python', 'c', 'cpp', 'java'].includes(s));
-  return parsed.length > 0 ? parsed : ['python'];
-};
-
-const getStarterForLanguage = (q: Question, lang: string): string => {
-  if (q.starterCodes && typeof q.starterCodes[lang] === 'string') {
-    return q.starterCodes[lang];
-  }
-  return q.initialCode || '';
-};
-
-const initQuestionDrafts = (q: Question): Record<string, string> => {
-  const langs = getAllowedLanguages(q);
-  const map: Record<string, string> = {};
-  for (const lang of langs) {
-    if (q.languageDrafts && typeof q.languageDrafts[lang] === 'string') {
-      map[lang] = q.languageDrafts[lang];
-    } else if (
-      q.savedState?.language?.toLowerCase() === lang &&
-      typeof q.savedState?.code === 'string' &&
-      q.savedState.code.length > 0
-    ) {
-      map[lang] = q.savedState.code;
-    } else {
-      map[lang] = getStarterForLanguage(q, lang);
-    }
-  }
-  return map;
-};
 
 export const Round1: React.FC = () => {
   const navigate = useNavigate();
+  const { user } = useAuthStore();
   const { contest, setContest, setActiveRound, setRemainingSeconds } = useContestStore();
 
   const [round, setRound] = useState<ContestRound | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [draftsByQuestion, setDraftsByQuestion] = useState<Record<string, Record<string, string>>>({});
-  const [languageByQuestion, setLanguageByQuestion] = useState<Record<string, string>>({});
-  const [markedByQuestion, setMarkedByQuestion] = useState<Record<string, boolean>>({});
-  const [showInitialCodeRef, setShowInitialCodeRef] = useState(false);
-
-  const [isSaving, setIsSaving] = useState(false);
+  const [code, setCode] = useState('');
+  const [language, setLanguage] = useState<string>('python');
   const [isRunning, setIsRunning] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [unlockingHintOrder, setUnlockingHintOrder] = useState<number | null>(null);
-  const [runResults, setRunResults] = useState<any>(null);
-  const [submissionFeedback, setSubmissionFeedback] = useState<any>(null);
   const [isFinalModalOpen, setIsFinalModalOpen] = useState(false);
   const [isFinalSubmitting, setIsFinalSubmitting] = useState(false);
-  const [submissionComplete, setSubmissionComplete] = useState(false);
-
+  const [runResults, setRunResults] = useState<any>(null);
+  const [submissionFeedback, setSubmissionFeedback] = useState<any>(null);
+  const [submittedQuestions, setSubmittedQuestions] = useState<Set<string>>(new Set());
   const lastSavedRef = useRef<Map<string, string>>(new Map());
   const [accessError, setAccessError] = useState<{
     code: string;
@@ -107,7 +49,7 @@ export const Round1: React.FC = () => {
     };
   }, [setActiveRound]);
 
-  // Load Round 1 Optimization questions & restore saved per-language drafts
+  // Load Round 1 (Jumbled Code & Debugging Arena) data
   useEffect(() => {
     async function loadRound() {
       try {
@@ -122,44 +64,22 @@ export const Round1: React.FC = () => {
                 setRound(roundDetails.data.round);
                 setActiveRound(roundDetails.data.round);
                 setRemainingSeconds(roundDetails.data.round.remainingSeconds || 0);
-                const qList: Question[] = roundDetails.data.round.questions || [];
+                const qList = roundDetails.data.round.questions || [];
                 setQuestions(qList);
 
-                const initialDrafts: Record<string, Record<string, string>> = {};
-                const initialLangs: Record<string, string> = {};
-                const initialMarked: Record<string, boolean> = {};
-
-                for (const q of qList) {
-                  const langs = getAllowedLanguages(q);
-                  const langDrafts = initQuestionDrafts(q);
-                  initialDrafts[q.id] = langDrafts;
-
-                  const savedLang = q.savedState?.language?.toLowerCase();
-                  const chosenLang =
-                    q.isQuestionSubmitted && q.submittedLanguage && langs.includes(q.submittedLanguage)
-                      ? q.submittedLanguage
-                      : savedLang && langs.includes(savedLang)
-                      ? savedLang
-                      : langs[0];
-
-                  initialLangs[q.id] = chosenLang;
-                  initialMarked[q.id] = Boolean(q.savedState?.markedForReview);
-
-                  for (const lang of langs) {
+                if (qList.length > 0) {
+                  qList.forEach((q: Question) => {
                     lastSavedRef.current.set(
-                      `${q.id}:${lang}`,
+                      q.id,
                       JSON.stringify({
-                        code: langDrafts[lang] ?? '',
-                        language: lang,
-                        markedForReview: Boolean(q.savedState?.markedForReview),
+                        code: q.savedState?.code || q.initialCode || '',
+                        language: q.savedState?.language || 'python',
                       })
                     );
-                  }
+                  });
+                  setCode(qList[0].savedState?.code || qList[0].initialCode || '');
+                  setLanguage(qList[0].savedState?.language || 'python');
                 }
-
-                setDraftsByQuestion(initialDrafts);
-                setLanguageByQuestion(initialLangs);
-                setMarkedByQuestion(initialMarked);
               }
             } catch (err: any) {
               setAccessError({
@@ -175,214 +95,165 @@ export const Round1: React.FC = () => {
         console.error('Failed to load Round 1:', e);
       }
     }
+
     loadRound();
   }, []);
 
   const currentQ = questions[currentIndex];
-  const allowedLangs = getAllowedLanguages(currentQ);
-  const currentLanguage = currentQ
-    ? languageByQuestion[currentQ.id] || allowedLangs[0]
-    : 'python';
-  const currentCode = currentQ
-    ? draftsByQuestion[currentQ.id]?.[currentLanguage] ?? getStarterForLanguage(currentQ, currentLanguage)
-    : '';
-  const isMarked = currentQ ? Boolean(markedByQuestion[currentQ.id]) : false;
-  const isQuestionLocked = Boolean(currentQ?.isQuestionSubmitted || round?.isFinalized);
 
-  // Debounced autosave for active (questionId, language) buffer
+  // Keep latest draft state in refs so AntiCheatGuard callbacks remain referentially stable
+  const latestStateRef = useRef({ currentQ, code, language });
+  latestStateRef.current = { currentQ, code, language };
+
+  const handleBeforeFullscreenExit = useCallback(async () => {
+    const { currentQ: q, code: c, language: l } = latestStateRef.current;
+    if (q) {
+      await api.post(`/api/questions/${q.id}/save`, { code: c, language: l }).catch(() => {});
+    }
+  }, []);
+
+  const handleAutoSubmit = useCallback(() => {
+    setSubmissionComplete(true);
+    setTimeout(() => navigate('/dashboard'), 2500);
+  }, [navigate]);
+
+  // Debounced autosave effect for code changes (skips duplicate unchanged payloads)
   useEffect(() => {
-    if (!currentQ || isQuestionLocked) return;
-    const key = `${currentQ.id}:${currentLanguage}`;
-    const payload = {
-      code: currentCode,
-      language: currentLanguage,
-      markedForReview: isMarked,
-    };
+    if (!currentQ) return;
+    const payload = { code, language };
     const serialized = JSON.stringify(payload);
-    if (lastSavedRef.current.get(key) === serialized) return;
+    if (lastSavedRef.current.get(currentQ.id) === serialized) return;
 
     const timer = setTimeout(() => {
-      if (lastSavedRef.current.get(key) === serialized) return;
+      if (lastSavedRef.current.get(currentQ.id) === serialized) return;
       api
         .post(`/api/questions/${currentQ.id}/save`, payload)
         .then(() => {
-          lastSavedRef.current.set(key, serialized);
+          lastSavedRef.current.set(currentQ.id, serialized);
         })
         .catch(() => {});
-    }, 1500);
-
+    }, 2000);
     return () => clearTimeout(timer);
-  }, [currentCode, currentLanguage, isMarked, currentQ?.id, isQuestionLocked]);
-
-  const persistDraftNow = async (
-    q: Question,
-    lang: string,
-    codeVal: string,
-    markedVal: boolean,
-    force = false
-  ) => {
-    if (q.isQuestionSubmitted || round?.isFinalized) return;
-    const key = `${q.id}:${lang}`;
-    const payload = {
-      code: codeVal,
-      language: lang,
-      markedForReview: markedVal,
-    };
-    const serialized = JSON.stringify(payload);
-    if (!force && lastSavedRef.current.get(key) === serialized) return;
-    await api.post(`/api/questions/${q.id}/save`, payload);
-    lastSavedRef.current.set(key, serialized);
-  };
-
-  const handleLanguageSwitch = async (nextLang: string) => {
-    if (!currentQ || isQuestionLocked) return;
-    if (!allowedLangs.includes(nextLang) || nextLang === currentLanguage) return;
-
-    const prevLang = currentLanguage;
-    const prevCode = currentCode;
-    const markedVal = isMarked;
-
-    // Update active language immediately & preserve independent buffer for prevLang
-    setLanguageByQuestion((prev) => ({ ...prev, [currentQ.id]: nextLang }));
-    setRunResults(null);
-
-    try {
-      await persistDraftNow(currentQ, prevLang, prevCode, markedVal);
-      const nextCode =
-        draftsByQuestion[currentQ.id]?.[nextLang] ?? getStarterForLanguage(currentQ, nextLang);
-      await persistDraftNow(currentQ, nextLang, nextCode, markedVal, true);
-    } catch {
-      // Non-blocking save; local state stays intact
-    }
-  };
-
-  const handleCodeChange = (newVal: string) => {
-    if (!currentQ || isQuestionLocked) return;
-    setDraftsByQuestion((prev) => ({
-      ...prev,
-      [currentQ.id]: {
-        ...(prev[currentQ.id] || {}),
-        [currentLanguage]: newVal,
-      },
-    }));
-  };
+  }, [code, language, currentQ?.id]);
 
   const handleSelectQuestion = (idx: number) => {
-    if (idx === currentIndex || idx < 0 || idx >= questions.length) return;
-    if (currentQ && !isQuestionLocked) {
-      persistDraftNow(currentQ, currentLanguage, currentCode, isMarked).catch(() => {});
+    if (idx === currentIndex) return;
+
+    // 1. Save current question code before switching only if modified
+    if (currentQ) {
+      const payload = { code, language };
+      const serialized = JSON.stringify(payload);
+      const updated = [...questions];
+      updated[currentIndex].savedState = {
+        ...updated[currentIndex].savedState,
+        questionId: currentQ.id,
+        code,
+        language,
+      };
+      setQuestions(updated);
+
+      if (lastSavedRef.current.get(currentQ.id) !== serialized) {
+        api
+          .post(`/api/questions/${currentQ.id}/save`, payload)
+          .then(() => {
+            lastSavedRef.current.set(currentQ.id, serialized);
+          })
+          .catch(() => {});
+      }
     }
+
+    // 2. Switch to target question with isolated code
     setCurrentIndex(idx);
+    const q = questions[idx];
+    setCode(q.savedState?.code || q.initialCode || '');
+    setLanguage(q.savedState?.language || 'python');
     setRunResults(null);
     setSubmissionFeedback(null);
-    setShowInitialCodeRef(false);
   };
 
-  const handleSaveState = async () => {
-    if (!currentQ || isQuestionLocked) return;
-    setIsSaving(true);
-    try {
-      await persistDraftNow(currentQ, currentLanguage, currentCode, isMarked, true);
-    } catch (e) {
-      console.error('Autosave error:', e);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleUnlockHint = async (order: number) => {
-    if (!currentQ || isQuestionLocked || unlockingHintOrder !== null) return;
-    setUnlockingHintOrder(order);
-    try {
-      const res = await api.post(`/api/questions/${currentQ.id}/hints/${order}/unlock`);
-      if (res.success && res.data?.hint) {
-        const unlockedHint = res.data.hint as OptimizationHint;
-        const nextTotalPenalty = Number(res.data.totalHintPenalty ?? currentQ.totalHintPenalty ?? 0);
-        setQuestions((prev) =>
-          prev.map((q) => {
-            if (q.id !== currentQ.id) return q;
-            const currentHints = Array.isArray(q.hints) ? (q.hints as OptimizationHint[]) : [];
-            const updatedHints = currentHints.map((h) =>
-              h.order === unlockedHint.order
-                ? { ...h, unlocked: true, text: unlockedHint.text }
-                : h
-            );
-            return {
-              ...q,
-              hints: updatedHints,
-              totalHintPenalty: nextTotalPenalty,
-            };
-          })
-        );
-      }
-    } catch (err: any) {
-      setSubmissionFeedback({ error: err.message || 'Unable to unlock hint' });
-    } finally {
-      setUnlockingHintOrder(null);
-    }
-  };
-
-  const handleRunCode = async (editorCode: string, lang: string) => {
-    if (!currentQ || isQuestionLocked) return;
+  const handleRun = async (userCode: string, lang: string) => {
+    if (!currentQ) return;
     setIsRunning(true);
     setRunResults(null);
     setSubmissionFeedback(null);
+
     try {
-      await persistDraftNow(currentQ, lang, editorCode, isMarked).catch(() => {});
       const res = await api.post(`/api/questions/${currentQ.id}/run`, {
+        code: userCode,
         language: lang,
-        code: editorCode,
       });
-      if (res.success && res.data) {
-        setRunResults(res.data);
-      }
+      setRunResults(res.data);
     } catch (err: any) {
-      setRunResults({ error: err.message || 'Execution failed' });
+      setRunResults({ error: err.message });
     } finally {
       setIsRunning(false);
     }
   };
 
-  const handleSubmitQuestion = async (editorCode: string, lang: string) => {
-    if (!currentQ || isQuestionLocked) return;
+  const handleSubmit = async (userCode: string, lang: string) => {
+    if (!currentQ) return;
     setIsSubmitting(true);
+    setRunResults(null);
     setSubmissionFeedback(null);
+
     try {
-      await persistDraftNow(currentQ, lang, editorCode, isMarked, true).catch(() => {});
       const res = await api.post(`/api/questions/${currentQ.id}/submit`, {
+        code: userCode,
         language: lang,
-        code: editorCode,
       });
       if (res.success) {
-        setQuestions((prev) =>
-          prev.map((q) =>
-            q.id === currentQ.id
-              ? {
-                  ...q,
-                  isQuestionSubmitted: true,
-                  submittedLanguage: lang,
-                }
-              : q
-          )
-        );
-        setSubmissionFeedback({
-          submitted: true,
-          language: lang,
-        });
+        setSubmissionFeedback({ submitted: true });
+        setSubmittedQuestions((prev) => new Set(prev).add(currentQ.id));
       }
     } catch (err: any) {
-      setSubmissionFeedback({ error: err.message || 'Submission failed' });
+      setSubmissionFeedback({ error: err.message });
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const isQuestionAttempted = (q: Question, idx: number): boolean => {
+    // 1. If officially submitted, it is attempted
+    if (
+      submittedQuestions.has(q.id) ||
+      (q.submissions && q.submissions.length > 0) ||
+      (idx === currentIndex && submissionFeedback?.submitted)
+    ) {
+      return true;
+    }
+
+    // 2. Check the code for this question
+    const currentCode = idx === currentIndex ? code : q.savedState?.code;
+    if (!currentCode) {
+      return false;
+    }
+
+    const normalize = (str?: string | null) => (str || '').replace(/\r\n/g, '\n').trim();
+    const normalizedCurrent = normalize(currentCode);
+
+    if (normalizedCurrent.length === 0) {
+      return false;
+    }
+
+    const initial = normalize(q.initialCode);
+
+    // 3. If there is initial starter code, it is only attempted if modified
+    if (initial.length > 0) {
+      return normalizedCurrent !== initial;
+    }
+
+    // 4. If there was no initial starter code, any non-empty code is an attempt
+    return normalizedCurrent.length > 0;
+  };
+
+  const [submissionComplete, setSubmissionComplete] = useState(false);
+
   const handleFinalSubmit = async () => {
     if (!round) return;
     setIsFinalSubmitting(true);
     try {
-      if (currentQ && !isQuestionLocked) {
-        await persistDraftNow(currentQ, currentLanguage, currentCode, isMarked, true).catch(() => {});
+      if (currentQ) {
+        await api.post(`/api/questions/${currentQ.id}/save`, { code, language }).catch(() => {});
       }
       const res = await api.post(`/api/rounds/${round.id}/finalize`);
       if (res.success) {
@@ -399,24 +270,13 @@ export const Round1: React.FC = () => {
     }
   };
 
-  const isQuestionAttempted = (q: Question): boolean => {
-    if (q.isQuestionSubmitted) return true;
-    const drafts = draftsByQuestion[q.id];
-    const langs = getAllowedLanguages(q);
-    if (drafts) {
-      return langs.some((lang) => {
-        const current = (drafts[lang] || '').trim();
-        const starter = getStarterForLanguage(q, lang).trim();
-        return current.length > 0 && current !== starter;
-      });
-    }
-    return Boolean(q.savedState?.code && q.savedState.code.trim().length > 0);
-  };
-
   const submittedIndices: number[] = [];
   const unsubmittedIndices: number[] = [];
+
   questions.forEach((q, idx) => {
-    if (isQuestionAttempted(q)) {
+    const isAnswered = isQuestionAttempted(q, idx);
+
+    if (isAnswered) {
       submittedIndices.push(idx + 1);
     } else {
       unsubmittedIndices.push(idx + 1);
@@ -478,7 +338,7 @@ export const Round1: React.FC = () => {
 
           <div className="space-y-2">
             <span className="text-xs font-mono font-bold uppercase tracking-wider text-purple-400">
-              Round 1 • Code Optimization Arena
+              Round 1 • Debugging & Code Reconstruction
             </span>
             <h2 className="text-2xl font-black text-white">
               {isLocked
@@ -508,77 +368,39 @@ export const Round1: React.FC = () => {
     );
   }
 
-  const hintsList: OptimizationHint[] = Array.isArray(currentQ?.hints)
-    ? (currentQ.hints as OptimizationHint[]).slice().sort((a, b) => a.order - b.order)
-    : [];
-  const starterReference = currentQ ? getStarterForLanguage(currentQ, currentLanguage) : '';
-
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       {round && (
         <AntiCheatGuard
           contestId={round.contestId}
           roundId={round.id}
           questionId={currentQ?.id}
-          allowEditorPaste={false}
+          enableFullscreen={true}
+          allowEditorPaste={true}
           initialExitCount={(round as any).fullscreenExitCount || 0}
-          onBeforeFullscreenExit={handleSaveState}
-          onAutoSubmit={() => {
-            setSubmissionComplete(true);
-            setTimeout(() => navigate('/dashboard'), 2500);
-          }}
+          onBeforeFullscreenExit={handleBeforeFullscreenExit}
+          onAutoSubmit={handleAutoSubmit}
         />
       )}
 
-      {/* Top Header Bar */}
+      {/* Header Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-[#0a0c20] p-4 rounded-2xl border border-purple-500/20 shadow-xl">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-purple-600/30 border border-purple-500/40 flex items-center justify-center text-purple-300 font-mono font-bold">
+          <div className="w-10 h-10 rounded-xl bg-indigo-600/30 border border-indigo-500/40 flex items-center justify-center text-indigo-300 font-mono font-bold">
             R1
           </div>
           <div>
-            <h2 className="text-base font-bold text-white leading-tight flex items-center gap-2">
-              <span>{round?.title || 'Round 1: Multi-Language Code Optimization'}</span>
+            <h2 className="text-base font-bold text-white leading-tight">
+              {round?.title || 'Round 1: Jumbled Code & Debugging Arena'}
             </h2>
-            <span className="text-xs font-mono text-purple-400">
-              Question {questions.length > 0 ? currentIndex + 1 : 0} of {questions.length} • {currentQ?.points || 0} Max Points
+            <span className="text-xs font-mono text-indigo-400">
+              Question {questions.length > 0 ? currentIndex + 1 : 0} of {questions.length} • {currentQ?.points || 0} Points
             </span>
           </div>
         </div>
 
-        {/* Timer & Actions */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex items-center gap-3">
           <Timer />
-
-          {currentQ && !isQuestionLocked && (
-            <button
-              onClick={() => {
-                const nextMarked = !isMarked;
-                setMarkedByQuestion((prev) => ({ ...prev, [currentQ.id]: nextMarked }));
-                persistDraftNow(currentQ, currentLanguage, currentCode, nextMarked, true).catch(() => {});
-              }}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-                isMarked
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                  : 'bg-[#141635] text-slate-400 border-purple-500/20 hover:text-white'
-              }`}
-            >
-              <Bookmark className="w-3.5 h-3.5" />
-              <span>{isMarked ? 'Marked' : 'Mark'}</span>
-            </button>
-          )}
-
-          {currentQ && !isQuestionLocked && (
-            <button
-              onClick={handleSaveState}
-              disabled={isSaving}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-purple-500/25 bg-[#141635] text-purple-200 hover:bg-purple-900/40 transition-colors disabled:opacity-50"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{isSaving ? 'Saving...' : 'Save Draft'}</span>
-            </button>
-          )}
-
           {round?.isFinalized ? (
             <div className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/40 font-mono">
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -587,7 +409,7 @@ export const Round1: React.FC = () => {
           ) : (
             <button
               onClick={() => setIsFinalModalOpen(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-rose-600 to-purple-600 hover:from-rose-500 hover:to-purple-500 border border-rose-500/30 shadow-md shadow-rose-950/50 transition-all"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-rose-600 to-indigo-600 hover:from-rose-500 hover:to-indigo-500 border border-rose-500/30 shadow-md shadow-rose-950/50 transition-all"
             >
               <CheckSquare className="w-3.5 h-3.5" />
               <span>Final Submit</span>
@@ -596,301 +418,50 @@ export const Round1: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Split Optimization Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left Column: Problem Statement, Complexity Target, Starter Reference, Hints, Navigator */}
-        <div className="lg:col-span-5 space-y-4">
-          {currentQ ? (
-            <GlassCard className="p-5 space-y-4">
-              {/* Title & Meta */}
-              <div className="flex items-start justify-between gap-3 border-b border-purple-500/15 pb-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-purple-400">
-                      Question {currentIndex + 1}
-                    </span>
-                    {currentQ.isQuestionSubmitted && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold">
-                        <Lock className="w-3 h-3" />
-                        Submitted ({(currentQ.submittedLanguage || currentLanguage).toUpperCase()})
-                      </span>
-                    )}
-                  </div>
+      {/* Main Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        {/* Left Column: Problem details, expectations, test outcomes */}
+        <div className="lg:col-span-2 space-y-6">
+          {currentQ && (
+            <GlassCard className="p-6 space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-purple-500/15">
+                <div className="flex items-center gap-2">
+                  {currentQ.type === 'DEBUGGING' ? (
+                    <Bug className="w-5 h-5 text-rose-400" />
+                  ) : (
+                    <Puzzle className="w-5 h-5 text-indigo-400" />
+                  )}
                   <h3 className="text-lg font-bold text-white">{currentQ.title}</h3>
                 </div>
                 <StatusBadge status={currentQ.difficulty} size="sm" />
               </div>
 
-              {/* Complexity & Execution Constraints Strip */}
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                {currentQ.initialTimeComplexity && (
-                  <div className="p-2.5 rounded-xl bg-[#0d0f24] border border-amber-500/20">
-                    <div className="text-[10px] font-mono uppercase text-slate-400">Initial Complexity</div>
-                    <div className="font-mono font-bold text-amber-300 mt-0.5">
-                      {currentQ.initialTimeComplexity}
-                      {currentQ.initialSpaceComplexity ? ` / ${currentQ.initialSpaceComplexity}` : ''}
-                    </div>
-                  </div>
-                )}
-                {currentQ.targetTimeComplexity && (
-                  <div className="p-2.5 rounded-xl bg-[#0d0f24] border border-emerald-500/20">
-                    <div className="text-[10px] font-mono uppercase text-slate-400">Target Complexity</div>
-                    <div className="font-mono font-bold text-emerald-300 mt-0.5">
-                      {currentQ.targetTimeComplexity}
-                      {currentQ.targetSpaceComplexity ? ` / ${currentQ.targetSpaceComplexity}` : ''}
-                    </div>
-                  </div>
-                )}
-                <div className="p-2.5 rounded-xl bg-[#0d0f24] border border-purple-500/20">
-                  <div className="text-[10px] font-mono uppercase text-slate-400">Time Limit</div>
-                  <div className="font-mono font-semibold text-purple-200 mt-0.5">
-                    {currentQ.timeLimitMs} ms
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-[#0d0f24] border border-purple-500/20">
-                  <div className="text-[10px] font-mono uppercase text-slate-400">Memory Limit</div>
-                  <div className="font-mono font-semibold text-purple-200 mt-0.5">
-                    {currentQ.memoryLimitMb} MB
-                  </div>
-                </div>
+              <div className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed">
+                {currentQ.description}
               </div>
 
-              {/* Problem Description */}
-              <div className="space-y-3 text-xs text-slate-200 leading-relaxed whitespace-pre-wrap select-none">
-                <div>{currentQ.description}</div>
-
-                {currentQ.inputFormat && (
-                  <div className="p-3 rounded-xl bg-[#101228] border border-purple-500/15 space-y-1">
-                    <div className="font-mono font-bold text-purple-300 text-[11px] uppercase">Input Format</div>
-                    <div className="text-slate-300">{currentQ.inputFormat}</div>
-                  </div>
-                )}
-
-                {currentQ.outputFormat && (
-                  <div className="p-3 rounded-xl bg-[#101228] border border-purple-500/15 space-y-1">
-                    <div className="font-mono font-bold text-purple-300 text-[11px] uppercase">Output Format</div>
-                    <div className="text-slate-300">{currentQ.outputFormat}</div>
-                  </div>
-                )}
-
-                {currentQ.constraints && (
-                  <div className="p-3 rounded-xl bg-[#101228] border border-purple-500/15 space-y-1">
-                    <div className="font-mono font-bold text-purple-300 text-[11px] uppercase">Constraints</div>
-                    <div className="font-mono text-slate-300">{currentQ.constraints}</div>
-                  </div>
-                )}
-              </div>
-
-              {/* Initial Inefficient Code Reference Toggle */}
-              {starterReference && (
-                <div className="rounded-xl bg-[#0d0f24] border border-purple-500/20 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setShowInitialCodeRef((v) => !v)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-purple-200 hover:bg-purple-950/30 transition-colors"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Code2 className="w-4 h-4 text-purple-400" />
-                      Initial Inefficient Program ({currentLanguage.toUpperCase()})
-                    </span>
-                    {showInitialCodeRef ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                  </button>
-                  {showInitialCodeRef && (
-                    <pre className="p-3 border-t border-purple-500/15 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-56 select-none bg-[#080918]">
-                      <code>{starterReference}</code>
-                    </pre>
-                  )}
-                </div>
-              )}
-
-              {/* Sequential Hints Panel */}
-              {hintsList.length > 0 && (
-                <div className="p-3.5 rounded-2xl bg-[#0d0f24] border border-amber-500/25 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                      <Lightbulb className="w-4 h-4" />
-                      Optimization Hints
-                    </span>
-                    <span className="text-[11px] font-mono text-amber-400">
-                      Penalty Used: -{currentQ.totalHintPenalty ?? 0} pts
-                    </span>
-                  </div>
-
-                  <div className="space-y-2">
-                    {hintsList.map((hint, idx) => {
-                      const prevUnlocked = idx === 0 || hintsList[idx - 1]?.unlocked;
-                      const canUnlock = !hint.unlocked && prevUnlocked && !isQuestionLocked;
-                      return (
-                        <div
-                          key={hint.order}
-                          className={`p-2.5 rounded-xl border text-xs ${
-                            hint.unlocked
-                              ? 'bg-amber-950/20 border-amber-500/30 text-amber-100'
-                              : 'bg-[#12142f] border-purple-500/15 text-slate-400'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono font-bold text-amber-300">
-                              Hint {hint.order} (-{hint.penalty} pts)
-                            </span>
-                            {hint.unlocked ? (
-                              <span className="text-[10px] font-mono uppercase text-emerald-400 font-bold">
-                                Unlocked
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={!canUnlock || unlockingHintOrder !== null}
-                                onClick={() => handleUnlockHint(hint.order)}
-                                className="px-2.5 py-1 rounded-lg bg-amber-600/25 hover:bg-amber-600/40 text-amber-200 border border-amber-500/40 text-[11px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                              >
-                                {unlockingHintOrder === hint.order
-                                  ? 'Unlocking...'
-                                  : prevUnlocked
-                                  ? `Unlock (-${hint.penalty} pts)`
-                                  : `Unlock Hint ${hint.order - 1} First`}
-                              </button>
-                            )}
-                          </div>
-                          {hint.unlocked && hint.text && (
-                            <p className="mt-1.5 text-slate-200 leading-relaxed">{hint.text}</p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Previous / Next Navigation */}
-              <div className="pt-2 border-t border-purple-500/15 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={currentIndex === 0}
-                  onClick={() => handleSelectQuestion(currentIndex - 1)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#141635] border border-purple-500/20 text-xs text-slate-300 hover:text-white disabled:opacity-40"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Previous</span>
-                </button>
-                <span className="text-[11px] font-mono text-slate-400">
-                  {currentIndex + 1} / {questions.length}
-                </span>
-                <button
-                  type="button"
-                  disabled={currentIndex >= questions.length - 1}
-                  onClick={() => handleSelectQuestion(currentIndex + 1)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#141635] border border-purple-500/20 text-xs text-slate-300 hover:text-white disabled:opacity-40"
-                >
-                  <span>Next</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </GlassCard>
-          ) : (
-            <GlassCard className="p-8 text-center text-sm text-slate-400">
-              Loading Round 1 Optimization questions...
-            </GlassCard>
-          )}
-
-          <QuestionNavigator
-            questions={questions}
-            currentQuestionIndex={currentIndex}
-            onSelectQuestion={handleSelectQuestion}
-            isAttempted={isQuestionAttempted}
-          />
-        </div>
-
-        {/* Right Column: Language-Restricted Monaco CodeEditor & Sample Console */}
-        <div className="lg:col-span-7 space-y-4">
-          {currentQ && (
-            <>
-              <div className="h-[580px]">
-                <CodeEditor
-                  key={`${currentQ.id}-${currentLanguage}`}
-                  initialCode={currentCode}
-                  language={currentLanguage}
-                  allowedLanguages={allowedLangs}
-                  onLanguageChange={handleLanguageSwitch}
-                  onChange={handleCodeChange}
-                  onRun={isQuestionLocked ? undefined : handleRunCode}
-                  onSubmit={isQuestionLocked ? undefined : handleSubmitQuestion}
-                  isRunning={isRunning}
-                  isSubmitting={isSubmitting}
-                  readOnly={isQuestionLocked}
-                  allowPaste={false}
-                />
-              </div>
-
-              {/* Action Fallback Strip & Locked Info */}
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0a0c20] px-4 py-3 rounded-2xl border border-purple-500/20 text-xs">
-                <div className="flex items-center gap-2 text-slate-300 font-mono">
-                  <Gauge className="w-4 h-4 text-purple-400" />
-                  <span>
-                    Enabled Languages:{' '}
-                    <strong className="text-purple-200">{allowedLangs.map((l) => l.toUpperCase()).join(', ')}</strong>
-                  </span>
-                </div>
-                {!isQuestionLocked ? (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isRunning || isSubmitting}
-                      onClick={() => handleRunCode(currentCode, currentLanguage)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141635] hover:bg-purple-900/40 text-purple-200 border border-purple-500/30 font-semibold disabled:opacity-50"
-                    >
-                      <Play className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>{isRunning ? 'Running...' : 'Run Code'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isRunning || isSubmitting}
-                      onClick={() => handleSubmitQuestion(currentCode, currentLanguage)}
-                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold disabled:opacity-50"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{isSubmitting ? 'Submitting...' : 'Submit Solution'}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 text-emerald-300 font-mono font-semibold">
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Question locked in {(currentQ.submittedLanguage || currentLanguage).toUpperCase()}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Submission Confirmation / Error */}
-              {submissionFeedback && (
-                <GlassCard className="p-4 border border-purple-500/30">
-                  {submissionFeedback.submitted && (
-                    <div className="flex items-center gap-2.5 text-xs text-emerald-300 font-medium">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>
-                        Solution submitted and locked in{' '}
-                        <strong className="font-mono uppercase">{submissionFeedback.language}</strong>. Your submission has been recorded for evaluation.
-                      </span>
-                    </div>
-                  )}
-                  {submissionFeedback.error && (
-                    <div className="text-xs font-mono text-rose-300 bg-rose-950/30 p-2.5 rounded-lg border border-rose-500/30">
-                      {submissionFeedback.error}
-                    </div>
-                  )}
-                </GlassCard>
-              )}
-
-              {/* Public Sample Test Results Drawer */}
+              {/* Sample Test Results Drawer for Run Code */}
               {runResults && (
-                <GlassCard className="p-4 space-y-3 border border-purple-500/25">
-                  <div className="flex items-center justify-between">
+                <div className="space-y-3 pt-4 border-t border-purple-500/15">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="text-xs font-mono font-bold uppercase tracking-wider text-purple-300">
-                      Public Sample Test Output
+                      Sample Test Output:
                     </span>
-                    {typeof runResults.passedTests === 'number' && typeof runResults.totalTests === 'number' && (
-                      <span className="text-xs font-mono text-slate-300">
-                        {runResults.passedTests} / {runResults.totalTests} Public Cases Passed
-                      </span>
+                    {(typeof runResults.compilationTimeMs === 'number' || typeof runResults.runtimeMs === 'number') && (
+                      <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400">
+                        {typeof runResults.compilationTimeMs === 'number' && runResults.compilationTimeMs > 0 && (
+                          <span>
+                            Compilation Time:{' '}
+                            <span className="text-slate-200">{runResults.compilationTimeMs}ms</span>
+                          </span>
+                        )}
+                        {typeof runResults.runtimeMs === 'number' && runResults.overallStatus !== 'COMPILATION_ERROR' && (
+                          <span>
+                            Execution Time:{' '}
+                            <span className="text-slate-200">{runResults.runtimeMs}ms</span>
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 
@@ -904,24 +475,69 @@ export const Round1: React.FC = () => {
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-bold">Sample Case #{i + 1} ({t.passed ? 'Matched' : t.status || 'Mismatch'})</span>
-                        <span>{t.runtimeMs} ms</span>
+                        <span className="font-bold">Sample Case #{i + 1}</span>
+                        <span>
+                          {t.status === 'COMPILATION_ERROR'
+                            ? 'Compilation Error'
+                            : `Execution Time: ${t.runtimeMs}ms`}
+                        </span>
                       </div>
-                      {t.input !== undefined && <div className="text-slate-300">Input: {t.input}</div>}
-                      {t.actualOutput !== undefined && <div>Output: {t.actualOutput || '(empty)'}</div>}
-                      {t.errorMessage && <div className="text-rose-300">Error: {t.errorMessage}</div>}
+                      {t.input && <div>Input: {t.input}</div>}
+                      {t.actualOutput && <div>Output: {t.actualOutput}</div>}
                     </div>
                   ))}
 
-                  {(runResults.compilerError || runResults.error) && (
-                    <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-300 text-xs font-mono whitespace-pre-wrap">
-                      {runResults.compilerError || runResults.error}
+                  {runResults.error && (
+                    <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-300 text-xs font-mono">
+                      {runResults.error}
                     </div>
                   )}
-                </GlassCard>
+                </div>
               )}
-            </>
+
+              {/* Official Submission Result Box */}
+              {submissionFeedback && (
+                <div className="pt-4 border-t border-purple-500/15">
+                  <div className="p-3.5 rounded-2xl border text-xs bg-[#101228] border-purple-500/30 text-purple-200">
+                    {submissionFeedback.submitted && (
+                      <div className="flex items-center gap-2 text-emerald-400 font-medium">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        <span>Answer submitted successfully</span>
+                      </div>
+                    )}
+                    {submissionFeedback.error && (
+                      <p className="text-rose-300 font-mono text-[11px] bg-rose-950/40 p-2 rounded">
+                        {submissionFeedback.error}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </GlassCard>
           )}
+
+          <QuestionNavigator
+            questions={questions}
+            currentQuestionIndex={currentIndex}
+            onSelectQuestion={handleSelectQuestion}
+            isAttempted={isQuestionAttempted}
+          />
+        </div>
+
+        {/* Right Column: Monaco Code Editor */}
+        <div className="lg:col-span-2 h-[650px]">
+          <CodeEditor
+            key={currentQ?.id}
+            initialCode={code}
+            language={language}
+            onLanguageChange={(newLang) => setLanguage(newLang)}
+            onRun={handleRun}
+            onSubmit={handleSubmit}
+            isRunning={isRunning}
+            isSubmitting={isSubmitting}
+            onChange={(val) => setCode(val)}
+            allowPaste={true}
+          />
         </div>
       </div>
 
@@ -930,7 +546,7 @@ export const Round1: React.FC = () => {
         isOpen={isFinalModalOpen}
         onClose={() => setIsFinalModalOpen(false)}
         onConfirm={handleFinalSubmit}
-        roundTitle={round?.title || 'Round 1: Multi-Language Code Optimization'}
+        roundTitle={round?.title || 'Round 1: Jumbled Code & Debugging Arena'}
         roundNumber={1}
         totalQuestions={questions.length}
         submittedIndices={submittedIndices}

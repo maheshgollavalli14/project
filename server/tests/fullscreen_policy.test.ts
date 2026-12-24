@@ -579,7 +579,7 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
     expect(violations.length).toBe(3);
   });
 
-  it('11. Round 2: 1st fullscreen exit starts 10-second countdown with authoritative deadline', async () => {
+  it('11. Round 2: 1st fullscreen exit starts 5-second countdown with authoritative deadline', async () => {
     const res = await request(app)
       .post('/api/violations')
       .set('Authorization', `Bearer ${participantToken}`)
@@ -596,7 +596,7 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
     expect(res.body.data.warningNumber).toBe(1);
     expect(res.body.data.isAutoSubmitted).toBe(false);
     expect(res.body.data.isLocked).toBe(false);
-    expect(res.body.data.countdownSeconds).toBe(10);
+    expect(res.body.data.countdownSeconds).toBe(5);
     expect(res.body.data.deadline).toBeDefined();
 
     // Verify round is still active
@@ -608,7 +608,7 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
     expect(r2Check.body.data.round.isLocked).toBe(false);
   });
 
-  it('12. Round 2: Return to fullscreen within 10s cancels countdown, preserves violation count #1', async () => {
+  it('12. Round 2: Return to fullscreen within 5s cancels countdown, preserves violation count #1', async () => {
     const returnRes = await request(app)
       .post('/api/violations/fullscreen-return')
       .set('Authorization', `Bearer ${participantToken}`)
@@ -651,7 +651,7 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
     expect(saveQ2.status).toBe(200);
   });
 
-  it('14. Round 2: 2nd fullscreen exit + 10s timeout -> auto-submits, preserves modified Q1, skips untouched Q2', async () => {
+  it('14. Round 2: 2nd fullscreen exit + 5s timeout -> auto-submits, preserves modified Q1, skips untouched Q2', async () => {
     // Shift timestamps back so debounce allows 2nd exit
     await prisma.violation.updateMany({
       where: {
@@ -679,7 +679,7 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
     expect(exitRes.body.data.warningNumber).toBe(2);
     expect(exitRes.body.data.isAutoSubmitted).toBe(false);
 
-    // 10s timeout triggers auto final submit
+    // 5s timeout triggers auto final submit
     const timeoutRes = await request(app)
       .post('/api/violations/fullscreen-timeout')
       .set('Authorization', `Bearer ${participantToken}`)

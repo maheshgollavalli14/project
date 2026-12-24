@@ -10,6 +10,7 @@ router.post('/fullscreen-return', authenticate, ViolationController.resolveFulls
 router.post('/fullscreen-timeout', authenticate, ViolationController.timeoutFullscreen);
 router.post('/tab-return', authenticate, ViolationController.resolveTabReturn);
 router.post('/tab-timeout', authenticate, ViolationController.timeoutTabSwitch);
+router.get('/active-countdown', authenticate, ViolationController.getActiveCountdown);
 router.post('/clear-countdown', authenticate, ViolationController.clearCountdown);
 
 export default router;

@@ -45,16 +45,16 @@ async function main() {
   const roundConfigs = [
     {
       roundNumber: 1,
-      title: 'Round 1: Rapid Code & Logic Sprint',
-      description: 'High-velocity technical MCQs, output predictions, and quick fundamental coding questions.',
-      type: RoundType.MCQ_OUTPUT_CODING,
+      title: 'Round 1: Jumbled Code & Debugging Arena',
+      description: 'Identify logic bugs, restore scrambled algorithmic blocks, and satisfy strict edge constraints.',
+      type: RoundType.DEBUGGING_JUMBLED,
       durationMinutes: 45,
     },
     {
       roundNumber: 2,
-      title: 'Round 2: Jumbled Code & Debugging Arena',
-      description: 'Identify logic bugs, restore scrambled algorithmic blocks, and satisfy strict edge constraints.',
-      type: RoundType.DEBUGGING_JUMBLED,
+      title: 'Round 2: Algorithmic Optimization Arena',
+      description: 'Refactor working but inefficient starter programs to achieve target time and space efficiency across enabled languages.',
+      type: RoundType.OPTIMIZATION,
       durationMinutes: 45,
     },
     {
@@ -97,11 +97,10 @@ async function main() {
   }
 
   // 3. Populate Questions for each Round idempotently
-  const r1Templates = getRound1Templates();
   const roundPacks: { roundNumber: number; templates: any[] }[] = [
     {
       roundNumber: 1,
-      templates: [...r1Templates.mcqBits, ...r1Templates.outputPredictions],
+      templates: getRound1Templates(),
     },
     {
       roundNumber: 2,
@@ -148,6 +147,15 @@ async function main() {
           initialCode: t.initialCode || null,
           expectedOutput: t.expectedOutput || null,
           constraints: t.constraints || null,
+          inputFormat: t.inputFormat || null,
+          outputFormat: t.outputFormat || null,
+          initialTimeComplexity: t.initialTimeComplexity || null,
+          targetTimeComplexity: t.targetTimeComplexity || null,
+          initialSpaceComplexity: t.initialSpaceComplexity || null,
+          targetSpaceComplexity: t.targetSpaceComplexity || null,
+          ...(t.starterCodes ? { starterCodes: t.starterCodes } : {}),
+          ...(t.hints ? { hints: t.hints } : {}),
+          ...(t.optimizationConfig ? { optimizationConfig: t.optimizationConfig } : {}),
           allowedLanguages: t.allowedLanguages || 'python,java,cpp',
           options:
             t.options && t.options.length > 0
@@ -168,6 +176,8 @@ async function main() {
                     expectedOutput: tc.expectedOutput,
                     isPublic: tc.isPublic ?? true,
                     weight: tc.weight ?? 1,
+                    inputSize: tc.inputSize ?? null,
+                    isPerformance: Boolean(tc.isPerformance),
                   })),
                 }
               : undefined,

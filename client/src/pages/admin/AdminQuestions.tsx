@@ -55,7 +55,7 @@ const createEmptyFormData = (roundId = '') => ({
   roundId,
   title: '',
   description: '',
-  type: 'OPTIMIZATION', // OPTIMIZATION | MCQ | OUTPUT_PREDICTION | JUMBLED | DEBUGGING | CODING
+  type: 'JUMBLED', // JUMBLED | DEBUGGING | OPTIMIZATION | MCQ | OUTPUT_PREDICTION | CODING
   difficulty: 'MEDIUM',
   points: 25,
   timeLimitMs: 2000,
@@ -146,7 +146,7 @@ export const AdminQuestions: React.FC = () => {
         return {
           ...prev,
           roundId,
-          type: 'OPTIMIZATION',
+          type: 'JUMBLED',
           points: 25,
           difficulty: 'MEDIUM',
           expectedOutput: '',
@@ -155,7 +155,7 @@ export const AdminQuestions: React.FC = () => {
         return {
           ...prev,
           roundId,
-          type: 'JUMBLED',
+          type: 'OPTIMIZATION',
           points: 25,
           difficulty: 'MEDIUM',
           expectedOutput: '',
@@ -178,7 +178,7 @@ export const AdminQuestions: React.FC = () => {
     const base = createEmptyFormData(targetRoundId);
     const rNum = rounds.find((r) => r.id === targetRoundId)?.roundNumber || 1;
     if (rNum === 2) {
-      base.type = 'JUMBLED';
+      base.type = 'OPTIMIZATION';
       base.points = 25;
       base.difficulty = 'MEDIUM';
     } else if (rNum === 3) {
@@ -260,9 +260,9 @@ export const AdminQuestions: React.FC = () => {
   const handleSeedTemplate = async (roundNumber: number) => {
     const confirmMsg = `This will populate the official question pack for Round ${roundNumber}:\n` +
       (roundNumber === 1
-        ? '• 3 Multi-Language Code Optimization Challenges (Python, C, C++, Java)\n• Sequential Hints + Performance & Large-Input Test Cases'
-        : roundNumber === 2
         ? '• 4 Problems with Pre-given Jumbled & Buggy Code'
+        : roundNumber === 2
+        ? '• 3 Multi-Language Code Optimization Challenges (Python, C, C++, Java)\n• Sequential Hints + Performance & Large-Input Test Cases'
         : '• 3 Grand Finale Scenarios with Full Test Suites') +
       '\n\nDo you want to replace any existing questions in Round ' + roundNumber + '?';
 
@@ -407,7 +407,7 @@ export const AdminQuestions: React.FC = () => {
             <h1 className="text-2xl font-black text-white">Contest Question Bank &amp; Round Architect</h1>
           </div>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-            Configure round-specific question structures: <strong>Round 1</strong> (Multi-Language Code Optimization), <strong>Round 2</strong> (Pre-given Jumbled Code with 3–5 Problems), and <strong>Round 3</strong> (Scenario-based Algorithmic Suite).
+            Configure round-specific question structures: <strong>Round 1</strong> (Jumbled Code &amp; Debugging Arena), <strong>Round 2</strong> (Algorithmic Optimization Arena), and <strong>Round 3</strong> (Scenario-based Algorithmic Suite).
           </p>
         </div>
 
@@ -467,21 +467,21 @@ export const AdminQuestions: React.FC = () => {
           <button
             disabled={isSeeding}
             onClick={() => handleSeedTemplate(1)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold text-purple-300 bg-purple-950/40 border border-purple-500/30 hover:bg-purple-900/50 hover:text-white transition-colors disabled:opacity-50"
-            title="Load 3 Multi-Language Code Optimization Challenges"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold text-indigo-300 bg-indigo-950/40 border border-indigo-500/30 hover:bg-indigo-900/50 hover:text-white transition-colors disabled:opacity-50"
+            title="Load 4 Jumbled / Buggy Problems"
           >
-            <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-            <span>Round 1 Pack (3 Optimization)</span>
+            <Puzzle className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Round 1 Pack (4 Jumbled)</span>
           </button>
 
           <button
             disabled={isSeeding}
             onClick={() => handleSeedTemplate(2)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold text-indigo-300 bg-indigo-950/40 border border-indigo-500/30 hover:bg-indigo-900/50 hover:text-white transition-colors disabled:opacity-50"
-            title="Load 4 Jumbled / Buggy Problems"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold text-purple-300 bg-purple-950/40 border border-purple-500/30 hover:bg-purple-900/50 hover:text-white transition-colors disabled:opacity-50"
+            title="Load 3 Multi-Language Code Optimization Challenges"
           >
-            <Puzzle className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Round 2 Pack (4 Jumbled)</span>
+            <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+            <span>Round 2 Pack (3 Optimization)</span>
           </button>
 
           <button
@@ -498,19 +498,19 @@ export const AdminQuestions: React.FC = () => {
 
       {/* Round Info Callout Banner based on Current Filter */}
       {currentRoundNum === 1 && (
-        <div className="p-4 rounded-2xl bg-purple-950/30 border border-purple-500/25 flex items-start gap-3 text-xs text-purple-200">
-          <Gauge className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
+        <div className="p-4 rounded-2xl bg-indigo-950/30 border border-indigo-500/25 flex items-start gap-3 text-xs text-indigo-200">
+          <Puzzle className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
           <div>
-            <strong>Round 1 Specifications:</strong> Multi-Language Optimization Programming Round supporting Python, C, C++, and Java. Provide an initial inefficient program per enabled language, target complexity, up to 3 sequential penalty hints, and public + hidden performance test cases.
+            <strong>Round 1 Specifications:</strong> Jumbled &amp; Debugging Arena consisting of 3–5 challenges with pre-given scrambled code snippets embedded in the problem description, target expected output, and evaluation test cases.
           </div>
         </div>
       )}
 
       {currentRoundNum === 2 && (
-        <div className="p-4 rounded-2xl bg-indigo-950/30 border border-indigo-500/25 flex items-start gap-3 text-xs text-indigo-200">
-          <Puzzle className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
+        <div className="p-4 rounded-2xl bg-purple-950/30 border border-purple-500/25 flex items-start gap-3 text-xs text-purple-200">
+          <Gauge className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
           <div>
-            <strong>Round 2 Specifications:</strong> Jumbled &amp; Debugging Arena consisting of 3–5 challenges with pre-given scrambled code snippets embedded in the problem description, target expected output, and evaluation test cases.
+            <strong>Round 2 Specifications:</strong> Multi-Language Optimization Programming Round supporting Python, C, C++, and Java. Provide an initial inefficient program per enabled language, target complexity, up to 3 sequential penalty hints, and public + hidden performance test cases.
           </div>
         </div>
       )}
@@ -644,15 +644,25 @@ export const AdminQuestions: React.FC = () => {
                   >
                     {activeRoundNum === 1 && (
                       <>
-                        <option value="OPTIMIZATION">Round 1: Multi-Language Code Optimization</option>
-                        <option value="MCQ">Legacy: Rapid Bit (MCQ)</option>
-                        <option value="OUTPUT_PREDICTION">Legacy: Output Prediction</option>
+                        <option value="JUMBLED">Round 1: Jumbled Code Reconstruction</option>
+                        <option value="DEBUGGING">Round 1: Buggy Code Extermination</option>
+                        {editingQuestionId && formData.type === 'MCQ' && (
+                          <option value="MCQ">Legacy: Rapid Bit (MCQ)</option>
+                        )}
+                        {editingQuestionId && formData.type === 'OUTPUT_PREDICTION' && (
+                          <option value="OUTPUT_PREDICTION">Legacy: Output Prediction</option>
+                        )}
                       </>
                     )}
                     {activeRoundNum === 2 && (
                       <>
-                        <option value="JUMBLED">Round 2: Jumbled Code Reconstruction</option>
-                        <option value="DEBUGGING">Round 2: Buggy Code Extermination</option>
+                        <option value="OPTIMIZATION">Round 2: Algorithmic Optimization</option>
+                        {editingQuestionId && formData.type === 'MCQ' && (
+                          <option value="MCQ">Legacy: Rapid Bit (MCQ)</option>
+                        )}
+                        {editingQuestionId && formData.type === 'OUTPUT_PREDICTION' && (
+                          <option value="OUTPUT_PREDICTION">Legacy: Output Prediction</option>
+                        )}
                       </>
                     )}
                     {activeRoundNum === 3 && (
@@ -688,7 +698,7 @@ export const AdminQuestions: React.FC = () => {
                       : formData.type === 'OUTPUT_PREDICTION'
                       ? 'e.g. Output Prediction #1: Closure Scoping'
                       : formData.type === 'JUMBLED'
-                      ? 'e.g. Round 2 - Challenge #1: Jumbled QuickSelect'
+                      ? 'e.g. Round 1 - Challenge #1: Jumbled QuickSelect'
                       : 'e.g. Scenario #1: Multi-Tier Cache Eviction'
                   }
                   className="w-full bg-[#141738] border border-purple-500/25 rounded-xl px-3 py-2 text-white"
@@ -1004,7 +1014,7 @@ export const AdminQuestions: React.FC = () => {
                 </div>
               )}
 
-              {/* DYNAMIC FIELD: Round 2 / Round 3 Starter Code */}
+              {/* DYNAMIC FIELD: Round 1 / Round 3 Starter Code */}
               {['JUMBLED', 'DEBUGGING', 'CODING'].includes(formData.type) && (
                 <div>
                   <label className="block text-slate-300 mb-1 font-semibold">
@@ -1022,7 +1032,7 @@ export const AdminQuestions: React.FC = () => {
                 </div>
               )}
 
-              {/* DYNAMIC FIELD: Optimization, Round 2 & Round 3 Test Suite Builder */}
+              {/* DYNAMIC FIELD: Optimization, Round 1 & Round 3 Test Suite Builder */}
               {['OPTIMIZATION', 'JUMBLED', 'DEBUGGING', 'CODING'].includes(formData.type) && (
                 <div className="p-4 rounded-2xl bg-[#0d0f24] border border-purple-500/20 space-y-3">
                   <div className="flex items-center justify-between">

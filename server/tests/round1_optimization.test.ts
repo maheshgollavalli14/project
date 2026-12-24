@@ -16,7 +16,7 @@ import { OptimizationEvaluatorService } from '../src/services/optimizationEvalua
 import { ContestService } from '../src/services/contest.service.js';
 import { QualificationService } from '../src/services/qualification.service.js';
 
-describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
+describe('CODEBREAK Round 2 Multi-Language Optimization Suite', () => {
   const adminEmail = 'r1_opt_admin@codebreak.dev';
   const participant1Email = 'r1_opt_p1@codebreak.dev';
   const participant2Email = 'r1_opt_p2@codebreak.dev';
@@ -43,7 +43,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
   let qCppOnlyId: string;
   let qJavaOnlyId: string;
   let qSubsetId: string;
-  let r2QuestionId: string;
+  let r1QuestionId: string;
 
   const cleanupAll = async () => {
     const emails = [adminEmail, participant1Email, participant2Email, participant3Email];
@@ -71,7 +71,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
 
   beforeAll(async () => {
     const oldContests = await prisma.contest.findMany({
-      where: { title: 'Round 1 Optimization Verification Contest' },
+      where: { title: 'Round 2 Optimization Verification Contest' },
       select: { id: true },
     });
     for (const oc of oldContests) {
@@ -123,17 +123,17 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
     const now = new Date();
     const contest = await prisma.contest.create({
       data: {
-        title: 'Round 1 Optimization Verification Contest',
-        description: 'Isolated integration test contest for Round 1 Optimization',
+        title: 'Round 2 Optimization Verification Contest',
+        description: 'Isolated integration test contest for Round 2 Optimization',
         status: ContestStatus.ACTIVE,
         qualificationCutoff: 40,
         rounds: {
           create: [
             {
               roundNumber: 1,
-              title: 'Round 1: Multi-Language Code Optimization',
-              description: 'Optimization Programming Round',
-              type: RoundType.OPTIMIZATION,
+              title: 'Round 1: Jumbled Code & Debugging Arena',
+              description: 'Jumbled & Debugging Round',
+              type: RoundType.DEBUGGING_JUMBLED,
               durationMinutes: 45,
               status: RoundStatus.ACTIVE,
               startTime: new Date(now.getTime() - 60000),
@@ -141,9 +141,9 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
             },
             {
               roundNumber: 2,
-              title: 'Round 2: Jumbled & Debugging',
-              description: 'Existing Round 2',
-              type: RoundType.DEBUGGING_JUMBLED,
+              title: 'Round 2: Algorithmic Optimization Arena',
+              description: 'Optimization Programming Round',
+              type: RoundType.OPTIMIZATION,
               durationMinutes: 45,
               status: RoundStatus.ACTIVE,
               startTime: new Date(now.getTime() - 60000),
@@ -169,12 +169,12 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
     round2Id = contest.rounds.find((r) => r.roundNumber === 2)!.id;
     round3Id = contest.rounds.find((r) => r.roundNumber === 3)!.id;
 
-    // Seed 1 question in Round 2 and Round 3 to confirm existing rounds remain intact
-    const r2q = await prisma.question.create({
+    // Seed 1 question in Round 1 (Jumbled) and Round 3 to confirm existing rounds remain intact
+    const r1q = await prisma.question.create({
       data: {
-        roundId: round2Id,
+        roundId: round1Id,
         orderNumber: 1,
-        title: 'R2 Regression Check',
+        title: 'R1 Regression Check',
         description: 'Print sum of 2 numbers',
         type: QuestionType.JUMBLED,
         difficulty: Difficulty.EASY,
@@ -184,7 +184,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
         testCases: { create: [{ input: '3 4', expectedOutput: '7', isPublic: true }] },
       },
     });
-    r2QuestionId = r2q.id;
+    r1QuestionId = r1q.id;
 
     await prisma.question.create({
       data: {
@@ -228,7 +228,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
         .post('/api/admin/questions')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
-          roundId: round1Id,
+          roundId: round2Id,
           title: 'Prefix Sum Optimization',
           description: 'Read N and N integers, print the total sum.',
           inputFormat: 'Line 1: N\nLine 2: N integers',
@@ -274,7 +274,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
           .post('/api/admin/questions')
           .set('Authorization', `Bearer ${adminToken}`)
           .send({
-            roundId: round1Id,
+            roundId: round2Id,
             title,
             description: 'Echo input integer multiplied by 2.',
             type: 'OPTIMIZATION',
@@ -312,7 +312,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
 
     it('Participant GET /api/rounds/:id returns exact enabled starterCodes, locked hints masked, and no hidden tests', async () => {
       const res = await request(app)
-        .get(`/api/rounds/${round1Id}`)
+        .get(`/api/rounds/${round2Id}`)
         .set('Authorization', `Bearer ${p1Token}`);
 
       expect(res.status).toBe(200);
@@ -382,7 +382,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
       await request(app).post(`/api/questions/${qPyOnlyId}/save`).set('Authorization', `Bearer ${p1Token}`).send({ language: 'python', code: '# p1 qPyOnly draft' });
 
       // Switch active language back to Python by calling save with Python draft again (or inspect GET /rounds/:id simulating refresh)
-      const refreshP1 = await request(app).get(`/api/rounds/${round1Id}`).set('Authorization', `Bearer ${p1Token}`);
+      const refreshP1 = await request(app).get(`/api/rounds/${round2Id}`).set('Authorization', `Bearer ${p1Token}`);
       expect(refreshP1.status).toBe(200);
       const qAllP1 = refreshP1.body.data.round.questions.find((q: any) => q.id === qAllLangsId);
       const qPyP1 = refreshP1.body.data.round.questions.find((q: any) => q.id === qPyOnlyId);
@@ -393,7 +393,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
       expect(qAllP1.languageDrafts.java).toBe(javaDraft);
       expect(qPyP1.languageDrafts.python).toBe('# p1 qPyOnly draft');
 
-      const refreshP2 = await request(app).get(`/api/rounds/${round1Id}`).set('Authorization', `Bearer ${p2Token}`);
+      const refreshP2 = await request(app).get(`/api/rounds/${round2Id}`).set('Authorization', `Bearer ${p2Token}`);
       const qAllP2 = refreshP2.body.data.round.questions.find((q: any) => q.id === qAllLangsId);
       expect(qAllP2.languageDrafts.python).toBe('# p2 isolated python');
       expect(qAllP2.languageDrafts.c).toBeUndefined();
@@ -544,7 +544,7 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
         .send({ language: 'cpp', code: '// switched lang after hints' });
 
       const refresh = await request(app)
-        .get(`/api/rounds/${round1Id}`)
+        .get(`/api/rounds/${round2Id}`)
         .set('Authorization', `Bearer ${p1Token}`);
       const qAll = refresh.body.data.round.questions.find((q: any) => q.id === qAllLangsId);
       expect(qAll.totalHintPenalty).toBe(6);
@@ -711,10 +711,10 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
           code: 'import sys\ndata=list(map(int,sys.stdin.read().split()))\nprint(sum(data[1:1+data[0]]))',
         });
 
-      await ContestService.finalizeParticipantRound(p3Id, round1Id, contestId, 'MANUAL_FINAL_SUBMISSION', participant3Email);
+      await ContestService.finalizeParticipantRound(p3Id, round2Id, contestId, 'MANUAL_FINAL_SUBMISSION', participant3Email);
 
       const subs = await prisma.submission.findMany({
-        where: { userId: p3Id, roundId: round1Id },
+        where: { userId: p3Id, roundId: round2Id },
       });
       // Only the modified question qAllLangsId was auto-submitted; unmodified starter drafts were not evaluated as submissions
       expect(subs.length).toBe(1);
@@ -728,13 +728,13 @@ describe('CODEBREAK Round 1 Multi-Language Optimization Suite', () => {
       expect(subs[0].score).toBeLessThanOrEqual(28);
     });
 
-    it('Preserves Round 2 submissions & Round 3 Qualification using combined Round 1 + Round 2 scores', async () => {
-      // P1 solves Round 2 regression problem cleanly (30 pts -> P1 leads over P3)
-      const r2Sub = await request(app)
-        .post(`/api/questions/${r2QuestionId}/submit`)
+    it('Preserves Round 1 submissions & Round 3 Qualification using combined Round 1 + Round 2 scores', async () => {
+      // P1 solves Round 1 regression problem cleanly (30 pts -> P1 leads over P3)
+      const r1Sub = await request(app)
+        .post(`/api/questions/${r1QuestionId}/submit`)
         .set('Authorization', `Bearer ${p1Token}`)
         .send({ language: 'python', code: 'a,b=map(int,input().split())\nprint(a+b)' });
-      expect(r2Sub.status).toBe(201);
+      expect(r1Sub.status).toBe(201);
 
       // Qualify top 1 individual score row -> P1 (Round 1 + Round 2 points)
       await QualificationService.calculateQualification(contestId, 1, adminEmail);

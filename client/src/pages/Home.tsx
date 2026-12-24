@@ -160,16 +160,16 @@ export const Home: React.FC = () => {
               </div>
               <h3 className="text-xl font-bold text-white">3 PROGRESSIVE ROUNDS</h3>
               <p className="text-xs text-slate-300 leading-relaxed">
-                Advance through structured competitive tiers: Rapid MCQs & output predictions, scrambled algorithmic debugging, and the grand competitive finale.
+                Advance through structured competitive tiers: scrambled algorithmic debugging, multi-language code optimization, and the grand competitive finale.
               </p>
               <div className="pt-2 flex flex-col gap-2 text-xs font-mono text-purple-300">
                 <div className="flex items-center gap-2">
                   <CheckCircle className="w-3.5 h-3.5 text-purple-400" />
-                  <span>R1: MCQs & Quick Code</span>
+                  <span>R1: Jumbled Code & Debugging</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle className="w-3.5 h-3.5 text-purple-400" />
-                  <span>R2: Jumbled Code & Bugs</span>
+                  <span>R2: Algorithmic Optimization</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <CheckCircle className="w-3.5 h-3.5 text-purple-400" />

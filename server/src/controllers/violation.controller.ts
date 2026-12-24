@@ -26,11 +26,11 @@ const TIMED_VIOLATION_SPEC: Record<
 > = {
   FULLSCREEN_EXIT: {
     dedupMs: 3000,
-    defaultSeconds: 10,
+    defaultSeconds: 5,
     reason: 'AUTOMATIC_FULLSCREEN_VIOLATION',
     startFn: (userId, roundId, contestId, userEmail, count) =>
       FullscreenTimerService.startCountdown(userId, roundId, contestId, userEmail, count),
-    returnMsg: (count) => `Fullscreen violation ${count} recorded. Return to fullscreen within 10 seconds.`,
+    returnMsg: (count) => `Fullscreen violation ${count} recorded. Return to fullscreen within 5 seconds.`,
   },
   TAB_SWITCH: {
     dedupMs: 1500,
@@ -232,7 +232,7 @@ export class ViolationController {
         where: { userId, contestId: validated.contestId },
       });
 
-      // Special handling for FULLSCREEN_EXIT (10s) and TAB_SWITCH (5s) per round
+      // Special handling for FULLSCREEN_EXIT (5s) and TAB_SWITCH (5s) per round
       let fullscreenExitCount = 0;
       let tabSwitchCount = 0;
       let timedStrikeCount = 0;
@@ -271,7 +271,7 @@ export class ViolationController {
           isAutoSubmitted = true;
           isLocked = true;
         } else if (req.user?.role !== 'ADMIN') {
-          // Strikes 1 and 2 -> Start authoritative return timer (10s for FULLSCREEN_EXIT, 5s for TAB_SWITCH)
+          // Strikes 1 and 2 -> Start authoritative return timer (5s for FULLSCREEN_EXIT, 5s for TAB_SWITCH)
           timerInfo = spec.startFn(
             userId,
             validated.roundId,
@@ -503,6 +503,56 @@ export class ViolationController {
           isAutoSubmitted: true,
           isLocked: true,
           reason: 'AUTOMATIC_TAB_SWITCH_VIOLATION',
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getActiveCountdown(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user!.userId;
+      const roundId = String(req.query.roundId || '');
+      if (!roundId) {
+        res.status(400).json({ success: false, message: 'roundId is required' });
+        return;
+      }
+
+      const [progress, fullscreenExitCount, tabSwitchCount] = await Promise.all([
+        prisma.participantRoundProgress.findUnique({
+          where: { userId_roundId: { userId, roundId } },
+          select: { status: true },
+        }),
+        prisma.violation.count({ where: { userId, roundId, type: 'FULLSCREEN_EXIT' } }),
+        prisma.violation.count({ where: { userId, roundId, type: 'TAB_SWITCH' } }),
+      ]);
+
+      const isLocked = progress?.status === 'SUBMITTED' || progress?.status === 'LOCKED';
+      if (isLocked) {
+        res.status(200).json({
+          success: true,
+          data: {
+            active: false,
+            isLocked: true,
+            isAutoSubmitted: true,
+            fullscreenExitCount,
+            tabSwitchCount,
+          },
+        });
+        return;
+      }
+
+      const active = FullscreenTimerService.getAnyActiveCountdown(userId, roundId);
+      res.status(200).json({
+        success: true,
+        data: {
+          ...active,
+          isLocked: false,
+          isAutoSubmitted: false,
+          fullscreenExitCount,
+          tabSwitchCount,
+          serverTime: new Date().toISOString(),
         },
       });
     } catch (err) {
