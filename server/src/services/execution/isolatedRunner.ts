@@ -593,7 +593,6 @@ export class IsolatedRunner {
     timeLimitMs: number,
     memoryLimitMb = 128
   ): Promise<TestCaseResult> {
-    const startNs = process.hrtime.bigint();
     const memoryLimitKb = Math.max(8, Math.floor(memoryLimitMb)) * 1024;
 
     return new Promise((resolve) => {
@@ -601,6 +600,9 @@ export class IsolatedRunner {
       let isTimedOut = false;
       let isMemoryExceeded = false;
       let peakMemoryKb = 0;
+      let execTimer: NodeJS.Timeout | null = null;
+      let winProbe: ReturnType<typeof spawn> | null = null;
+      let timerStarted = false;
 
       // Spawn with clean environment - NEVER leak database or server secrets
       const child = spawn(cmd, args, {
@@ -608,15 +610,55 @@ export class IsolatedRunner {
         env: execEnv,
       });
 
-      // Start execution timing once the process actually starts running
-      child.once('spawn', () => {
+      const startExecutionTimer = () => {
+        if (timerStarted) return;
+        timerStarted = true;
         startNs = process.hrtime.bigint();
+        execTimer = setTimeout(() => {
+          isTimedOut = true;
+          this.killProcessTree(child);
+        }, timeLimitMs);
+      };
+
+      // Safety fallback in case 'spawn' never fires (e.g. OS hang before fork)
+      const spawnGuardTimer = setTimeout(() => {
+        if (!timerStarted) {
+          isTimedOut = true;
+          this.killProcessTree(child);
+        }
+      }, Math.max(5000, timeLimitMs));
+      if (typeof spawnGuardTimer.unref === 'function') spawnGuardTimer.unref();
+
+      // Start execution timing & limit once the process actually starts running
+      child.once('spawn', () => {
+        clearTimeout(spawnGuardTimer);
+        startExecutionTimer();
       });
 
       let stdout = '';
       let stderr = '';
       let memMonitorTimer: NodeJS.Timeout | null = null;
       let winMemSampling = false;
+
+      const clearMonitors = () => {
+        clearTimeout(spawnGuardTimer);
+        if (execTimer) {
+          clearTimeout(execTimer);
+          execTimer = null;
+        }
+        if (memMonitorTimer) {
+          clearInterval(memMonitorTimer);
+          memMonitorTimer = null;
+        }
+        if (winProbe) {
+          try {
+            winProbe.kill();
+          } catch {
+            // Ignore
+          }
+          winProbe = null;
+        }
+      };
 
       if (child.pid) {
         if (process.platform === 'linux') {
@@ -630,16 +672,19 @@ export class IsolatedRunner {
             }
           }, 25);
         } else if (process.platform === 'win32') {
+          // Sample at 150ms on Windows to reduce tasklist.exe spawn contention under concurrency
           memMonitorTimer = setInterval(() => {
             if (!child.pid || isTimedOut || isMemoryExceeded || winMemSampling) return;
             winMemSampling = true;
             const probe = spawn('tasklist', ['/FI', `PID eq ${child.pid}`, '/FO', 'CSV', '/NH']);
+            winProbe = probe;
             let out = '';
             probe.stdout.on('data', (chunk) => {
               out += chunk.toString();
             });
             probe.on('close', () => {
               winMemSampling = false;
+              if (winProbe === probe) winProbe = null;
               const match = out.match(/"([\d,]+)\s*K"/i);
               if (match) {
                 const kb = parseInt(match[1].replace(/,/g, ''), 10);
@@ -654,18 +699,14 @@ export class IsolatedRunner {
             });
             probe.on('error', () => {
               winMemSampling = false;
+              if (winProbe === probe) winProbe = null;
             });
-          }, 50);
+          }, 150);
         }
         if (memMonitorTimer && typeof memMonitorTimer.unref === 'function') {
           memMonitorTimer.unref();
         }
       }
-
-      const timer = setTimeout(() => {
-        isTimedOut = true;
-        this.killProcessTree(child);
-      }, timeLimitMs);
 
       // Guard child.stdin against EPIPE and cap stdin payload size (2 MB)
       if (child.stdin) {
@@ -702,8 +743,7 @@ export class IsolatedRunner {
       });
 
       child.on('close', (exitCode) => {
-        clearTimeout(timer);
-        if (memMonitorTimer) clearInterval(memMonitorTimer);
+        clearMonitors();
         const elapsedMs = Math.max(0, Math.round(Number(process.hrtime.bigint() - startNs) / 1_000_000));
 
         if (isMemoryExceeded) {
@@ -776,8 +816,7 @@ export class IsolatedRunner {
       });
 
       child.on('error', (err) => {
-        clearTimeout(timer);
-        if (memMonitorTimer) clearInterval(memMonitorTimer);
+        clearMonitors();
         resolve({
           testCaseId: tc.id,
           isPublic: tc.isPublic,

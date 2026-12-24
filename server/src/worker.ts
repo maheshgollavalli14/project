@@ -45,6 +45,36 @@ async function apiPost(pathname: string, body: Record<string, any>) {
   });
 }
 
+async function apiPostWithRetry(
+  pathname: string,
+  body: Record<string, any>,
+  maxAttempts = 3
+): Promise<Response | null> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await apiPost(pathname, body);
+      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
+        return res;
+      }
+      logger.warn('Transient worker callback status; retrying', 'CompilerWorker', {
+        pathname,
+        status: res.status,
+        attempt,
+      });
+    } catch (err: any) {
+      logger.warn('Transient worker callback network error; retrying', 'CompilerWorker', {
+        pathname,
+        attempt,
+        error: err?.message || String(err),
+      });
+    }
+    if (attempt < maxAttempts) {
+      await new Promise((r) => setTimeout(r, 250 * Math.pow(2, attempt - 1)));
+    }
+  }
+  return null;
+}
+
 function isCompiled(lang: string): boolean {
   const n = (lang || '').toLowerCase().trim();
   return n === 'c' || n === 'cpp' || n === 'c++' || n === 'java';
@@ -78,7 +108,9 @@ async function runWorkerSlot(slotIndex: number) {
       }
 
       activeJobs.add(jobId);
-      let currentPhase: 'COMPILING' | 'EXECUTING' = isCompiled(payload.language) ? 'COMPILING' : 'EXECUTING';
+      const currentPhase: 'COMPILING' | 'EXECUTING' = isCompiled(payload.language)
+        ? 'COMPILING'
+        : 'EXECUTING';
 
       const hbTimer = setInterval(() => {
         apiPost('/api/internal/worker/heartbeat', {
@@ -97,19 +129,25 @@ async function runWorkerSlot(slotIndex: number) {
           payload.timeLimitMs,
           payload.memoryLimitMb
         );
-        currentPhase = 'EXECUTING';
-        await apiPost('/api/internal/worker/complete', {
+        const completeRes = await apiPostWithRetry('/api/internal/worker/complete', {
           workerId,
           jobId,
           result,
         });
+        if (!completeRes || !completeRes.ok) {
+          logger.error('Failed to deliver completed job result after retries', 'CompilerWorker', {
+            workerId,
+            jobId,
+            status: completeRes?.status ?? 'NETWORK_ERROR',
+          });
+        }
       } catch (execErr: any) {
         logger.error('Worker execution failed', 'CompilerWorker', {
           workerId,
           jobId,
           error: execErr?.message || String(execErr),
         });
-        await apiPost('/api/internal/worker/fail', {
+        await apiPostWithRetry('/api/internal/worker/fail', {
           workerId,
           jobId,
           error: execErr?.message || 'Execution worker error',

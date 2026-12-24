@@ -515,6 +515,7 @@ export class ExecutionQueueService {
   async completeClaimedJob(workerId: string, jobId: string, result: ExecutionResult): Promise<void> {
     const entry = this.jobs.get(jobId);
     if (!entry || entry.record.workerId !== workerId) return;
+    if (['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'].includes(entry.record.status)) return;
     this.activeWorkerJobs.delete(workerId);
 
     if (entry.cancelled) return;
@@ -688,6 +689,7 @@ export class ExecutionQueueService {
       const hardTimer = setTimeout(() => {
         if (finished) return;
         finished = true;
+        entry.cancelled = true;
         this.activeWorkerJobs.delete(workerId);
         this.finalizeEntry(entry, 'TIMED_OUT', {
           error: 'Execution job exceeded maximum allowed wall time.',

@@ -249,13 +249,13 @@ describe('Socket.IO Timer Synchronization, Reconnect, Multi-Round & Logout Lifec
 
   it('4. Frontend React lifecycle, authStore, and contest pages wire useContestSocket/getSocket cleanly', () => {
     const clientRoot = path.resolve(process.cwd(), '../client/src');
-    const socketTs = fs.readFileSync(path.join(clientRoot, 'services/socket.ts'), 'utf8');
-    const authStoreTs = fs.readFileSync(path.join(clientRoot, 'stores/authStore.ts'), 'utf8');
-    const protectedTs = fs.readFileSync(path.join(clientRoot, 'components/ProtectedRoute.tsx'), 'utf8');
-    const dashboardTs = fs.readFileSync(path.join(clientRoot, 'pages/Dashboard.tsx'), 'utf8');
-    const r1Ts = fs.readFileSync(path.join(clientRoot, 'pages/contest/Round1.tsx'), 'utf8');
-    const r2Ts = fs.readFileSync(path.join(clientRoot, 'pages/contest/Round2.tsx'), 'utf8');
-    const r3Ts = fs.readFileSync(path.join(clientRoot, 'pages/contest/Round3.tsx'), 'utf8');
+    const socketTs = fs.readFileSync(path.join(clientRoot, 'services/socket.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const authStoreTs = fs.readFileSync(path.join(clientRoot, 'stores/authStore.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const protectedTs = fs.readFileSync(path.join(clientRoot, 'components/ProtectedRoute.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const dashboardTs = fs.readFileSync(path.join(clientRoot, 'pages/Dashboard.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const r1Ts = fs.readFileSync(path.join(clientRoot, 'pages/contest/Round1.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const r2Ts = fs.readFileSync(path.join(clientRoot, 'pages/contest/Round2.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const r3Ts = fs.readFileSync(path.join(clientRoot, 'pages/contest/Round3.tsx'), 'utf8').replace(/\r\n/g, '\n');
 
     expect(socketTs).toContain('export function getSocket(');
     expect(socketTs).toContain('export function useContestSocket(');

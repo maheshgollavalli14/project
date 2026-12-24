@@ -25,7 +25,8 @@ services:
     ports:
       - "5000:5000"
     networks:
-      - internal
+      - api_egress
+      - worker_internal
 
   worker:
     build:
@@ -58,8 +59,11 @@ services:
     cpus: 2.0
     mem_limit: 1536m
     networks:
-      - internal
+      - worker_internal
 
 networks:
-  internal:
+  api_egress:
     driver: bridge
+  worker_internal:
+    driver: bridge
+    internal: true

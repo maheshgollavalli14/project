@@ -22,7 +22,8 @@ const STAGES = (process.env.LOAD_STAGES || '70,100,150,200')
   .map((s) => Math.floor(Number(s.trim())))
   .filter((n) => Number.isFinite(n) && n > 0);
 
-const EXEC_SAMPLE_LIMIT = Math.max(4, Number(process.env.EXEC_SAMPLE_LIMIT || 20)); // Keep local laptop responsive while exercising real queue backlog
+const EXEC_SAMPLE_LIMIT = Number(process.env.EXEC_SAMPLE_LIMIT || 0); // 0 = full stage burst (70/100/150/200 real executions)
+const EXEC_POLL_TIMEOUT_TRIES = Math.max(240, Number(process.env.EXEC_POLL_TIMEOUT_TRIES || 600));
 
 function percentile(values: number[], p: number): number {
   if (values.length === 0) return 0;
@@ -57,7 +58,9 @@ async function main() {
   const maxStage = Math.max(...STAGES);
   console.log(`\n=== CODEBREAK Load Test Harness ===`);
   console.log(`Host: ${os.cpus().length} CPUs, ${Math.round(os.totalmem() / 1024 / 1024)} MB RAM`);
-  console.log(`Stages: ${STAGES.join(', ')} concurrent participants (Exec burst capped at ${EXEC_SAMPLE_LIMIT}/stage for local CPU safety)`);
+  console.log(
+    `Stages: ${STAGES.join(', ')} concurrent participants (Exec burst: ${EXEC_SAMPLE_LIMIT > 0 ? `capped at ${EXEC_SAMPLE_LIMIT}/stage` : 'FULL stage count'})`
+  );
   console.log(`Queue config:`, executionQueueService.getConfig());
 
   // Clean prior load-test rows
@@ -184,7 +187,9 @@ async function main() {
     const dashLat = dashResults.map((r) => r.latencyMs);
 
     // Workload B: Simultaneous async compiler execution enqueue + completion drain
-    const execCount = Math.min(stage, EXEC_SAMPLE_LIMIT);
+    const execCount = EXEC_SAMPLE_LIMIT > 0 ? Math.min(stage, EXEC_SAMPLE_LIMIT) : stage;
+    const cpuStart = process.cpuUsage();
+    const wallStartMs = performance.now();
     let peakQueueDepth = 0;
     const probe = setInterval(() => {
       const m = executionQueueService.getMetrics();
@@ -205,14 +210,22 @@ async function main() {
     const acceptedJobs = enqueueResults
       .map((r, i) => ({ tok: tokens[i], jobId: r.body?.data?.jobId, status: r.status }))
       .filter((x) => x.status === 202 && x.jobId);
+    const rejectedStatuses: Record<string, number> = {};
+    for (const r of enqueueResults) {
+      if (r.status !== 202) {
+        rejectedStatuses[String(r.status)] = (rejectedStatuses[String(r.status)] || 0) + 1;
+      }
+    }
 
     const enqueueLat = enqueueResults.map((r) => r.latencyMs);
     const jobWaitMs: number[] = [];
+    const jobCompileMs: number[] = [];
+    const jobExecMs: number[] = [];
     const jobDoneStatuses: Record<string, number> = {};
 
     await Promise.all(
       acceptedJobs.map(async ({ tok, jobId }) => {
-        for (let tries = 0; tries < 240; tries++) {
+        for (let tries = 0; tries < EXEC_POLL_TIMEOUT_TRIES; tries++) {
           const poll = await timedFetch(`${baseUrl}/api/execution/jobs/${jobId}`, {
             headers: { Authorization: `Bearer ${tok}` },
           });
@@ -220,15 +233,20 @@ async function main() {
           if (j && ['COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED'].includes(j.status)) {
             jobDoneStatuses[j.status] = (jobDoneStatuses[j.status] || 0) + 1;
             if (typeof j.queueWaitMs === 'number') jobWaitMs.push(j.queueWaitMs);
+            if (typeof j.data?.compilationTimeMs === 'number') jobCompileMs.push(j.data.compilationTimeMs);
+            if (typeof j.data?.runtimeMs === 'number') jobExecMs.push(j.data.runtimeMs);
             return;
           }
-          await new Promise((r) => setTimeout(r, 150));
+          await new Promise((r) => setTimeout(r, 200));
         }
         jobDoneStatuses['POLL_TIMEOUT'] = (jobDoneStatuses['POLL_TIMEOUT'] || 0) + 1;
       })
     );
 
     clearInterval(probe);
+    const cpuDelta = process.cpuUsage(cpuStart);
+    const wallElapsedMs = Math.max(1, performance.now() - wallStartMs);
+    const apiCpuPercent = Number((((cpuDelta.user + cpuDelta.system) / 1000) / wallElapsedMs * 100).toFixed(1));
     const metrics = executionQueueService.getMetrics();
     const row = {
       stage,
@@ -239,12 +257,17 @@ async function main() {
       dashP50Ms: percentile(dashLat, 50),
       dashP95Ms: percentile(dashLat, 95),
       execEnqueued: `${acceptedJobs.length}/${execCount}`,
+      rejectedStatuses,
       enqueueP95Ms: percentile(enqueueLat, 95),
       peakQueueDepth,
       queueWaitP50Ms: percentile(jobWaitMs, 50),
       queueWaitP95Ms: percentile(jobWaitMs, 95),
-      avgCompileMs: metrics.avgCompileMs,
-      avgExecMs: metrics.avgExecutionMs,
+      compileP50Ms: percentile(jobCompileMs, 50),
+      compileP95Ms: percentile(jobCompileMs, 95),
+      execP50Ms: percentile(jobExecMs, 50),
+      execP95Ms: percentile(jobExecMs, 95),
+      drainSeconds: Number((wallElapsedMs / 1000).toFixed(1)),
+      apiCpuPercent,
       rssMb: metrics.processRssMb,
       freeRamMb: metrics.systemFreeRamMb,
       workerFailures: metrics.totalWorkerFailures,
@@ -265,7 +288,9 @@ async function main() {
       ExecQ: r.execEnqueued,
       'Enq p95': `${r.enqueueP95Ms}ms`,
       PeakQ: r.peakQueueDepth,
-      'Wait p95': `${r.queueWaitP95Ms}ms`,
+      'Wait p50/p95': `${r.queueWaitP50Ms}/${r.queueWaitP95Ms}ms`,
+      Drain: `${r.drainSeconds}s`,
+      'API CPU': `${r.apiCpuPercent}%`,
       RSS: `${r.rssMb}MB`,
     }))
   );

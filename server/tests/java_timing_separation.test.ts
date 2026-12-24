@@ -412,12 +412,13 @@ public class Main {
     expect(res.body.data.testResults).toHaveLength(1);
     expect(JSON.stringify(res.body)).not.toContain('SECRET_HIDDEN_INPUT_999');
 
-    const round2Source = fs.readFileSync(
-      path.resolve(process.cwd(), '../client/src/pages/contest/Round2.tsx'),
+    // After the Round 1/2 arena swap, Jumbled Code & Debugging UI lives in Round1.tsx
+    const round1Source = fs.readFileSync(
+      path.resolve(process.cwd(), '../client/src/pages/contest/Round1.tsx'),
       'utf8'
     );
-    expect(round2Source).toContain('Compilation Time:');
-    expect(round2Source).toContain('Execution Time:');
-    expect(round2Source).toContain('runResults.compilationTimeMs');
+    expect(round1Source).toContain('Compilation Time:');
+    expect(round1Source).toContain('Execution Time:');
+    expect(round1Source).toContain('runResults.compilationTimeMs');
   }, 30_000);
 });

@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
+import http from 'http';
+import path from 'path';
+import { spawn } from 'child_process';
 import { io as ioClient, Socket } from 'socket.io-client';
 import { app, server } from '../src/app.js';
 import { prisma } from '../src/config/db.js';
@@ -510,5 +513,121 @@ describe('CODEBREAK Scalable Execution Queue, Worker Lifecycle & Async API Suite
         else process.env.WORKER_SHARED_SECRET = prev;
       }
     });
+
+    it('runs standalone dist/worker.js in remote mode with zero DB/JWT secrets and prevents duplicate completion', async () => {
+      const secret = 'remote-worker-test-secret-abcdef123456';
+      const remoteQueue = new ExecutionQueueService({
+        config: { workerMode: 'remote', maxQueueSize: 20, maxRetries: 1, staleJobLeaseMs: 2000 },
+        enableMaintenanceTimers: false,
+      });
+
+      let persistedCount = 0;
+      const apiServer = http.createServer((req, res) => {
+        if (req.headers.authorization !== `Bearer ${secret}`) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false }));
+          return;
+        }
+        let body = '';
+        req.on('data', (c) => (body += c.toString()));
+        req.on('end', async () => {
+          const parsed = body ? JSON.parse(body) : {};
+          if (req.url === '/api/internal/worker/claim') {
+            const claimed = remoteQueue.claimNextJob(parsed.workerId);
+            if (!claimed) {
+              res.writeHead(204);
+              res.end();
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, data: claimed }));
+          } else if (req.url === '/api/internal/worker/heartbeat') {
+            const ok = remoteQueue.heartbeatJob(parsed.workerId, parsed.jobId, parsed.phase);
+            res.writeHead(ok ? 200 : 409, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: ok }));
+          } else if (req.url === '/api/internal/worker/complete') {
+            await remoteQueue.completeClaimedJob(parsed.workerId, parsed.jobId, parsed.result);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          } else if (req.url === '/api/internal/worker/fail') {
+            remoteQueue.failClaimedJob(parsed.workerId, parsed.jobId, parsed.error || 'err', parsed.retryable ?? true);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+          } else {
+            res.writeHead(404);
+            res.end();
+          }
+        });
+      });
+
+      await new Promise<void>((r) => apiServer.listen(0, '127.0.0.1', () => r()));
+      const apiPort = (apiServer.address() as any).port;
+
+      const enqPy = remoteQueue.enqueue(
+        {
+          userId: 'remote-u1',
+          userRole: 'PARTICIPANT',
+          questionId: 'q-remote-py',
+          mode: 'SUBMIT',
+          language: 'python',
+          code: 'print(int(input()) + 1)',
+          testCases: [{ id: 'tc1', input: '41', expectedOutput: '42', isPublic: true, weight: 10 }],
+          timeLimitMs: 3000,
+          memoryLimitMb: 128,
+        },
+        async () => {
+          persistedCount += 1;
+          return { status: 'SUBMITTED', persistedCount };
+        }
+      );
+
+      const enqCpp = remoteQueue.enqueue({
+        userId: 'remote-u1',
+        userRole: 'PARTICIPANT',
+        questionId: 'q-remote-cpp',
+        mode: 'RUN',
+        language: 'cpp',
+        code: '#include <iostream>\nint main(){ int x; std::cin>>x; std::cout<<(x+1)<<"\\n"; return 0; }',
+        testCases: [{ id: 'tc2', input: '99', expectedOutput: '100', isPublic: true, weight: 10 }],
+        timeLimitMs: 3000,
+        memoryLimitMb: 128,
+      });
+
+      // Spawn real worker with scrubbed env: NO DATABASE_URL, NO JWT_SECRET
+      const workerPath = path.resolve(process.cwd(), 'dist/worker.js');
+      const workerProc = spawn(process.execPath, [workerPath], {
+        env: {
+          PATH: process.env.PATH || '',
+          SystemRoot: process.env.SystemRoot || '',
+          WINDIR: process.env.WINDIR || '',
+          TEMP: process.env.TEMP || '',
+          TMP: process.env.TMP || '',
+          LOCALAPPDATA: process.env.LOCALAPPDATA || '',
+          API_SERVER_URL: `http://127.0.0.1:${apiPort}`,
+          WORKER_SHARED_SECRET: secret,
+          WORKER_COUNT: '2',
+          WORKER_POLL_INTERVAL_MS: '100',
+        },
+      });
+
+      try {
+        const [pyDone, cppDone] = await Promise.all([enqPy.completion, enqCpp.completion]);
+        expect(pyDone.status).toBe('COMPLETED');
+        expect(pyDone.result?.overallStatus).toBe('ACCEPTED');
+        expect(cppDone.status).toBe('COMPLETED');
+        expect(cppDone.result?.overallStatus).toBe('ACCEPTED');
+        expect(persistedCount).toBe(1);
+
+        // Stale/duplicate worker completion MUST NOT double-persist submission
+        await remoteQueue.completeClaimedJob('stale-rogue-worker', pyDone.jobId, pyDone.result!);
+        await remoteQueue.completeClaimedJob(pyDone.workerId!, pyDone.jobId, pyDone.result!);
+        expect(persistedCount).toBe(1);
+      } finally {
+        workerProc.kill('SIGTERM');
+        await new Promise<void>((r) => workerProc.once('close', () => r()));
+        await remoteQueue.shutdown(200);
+        await new Promise<void>((r) => apiServer.close(() => r()));
+      }
+    }, 30000);
   });
 });

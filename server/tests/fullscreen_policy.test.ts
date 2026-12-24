@@ -92,9 +92,80 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
     });
     adminUserId = adminUser.id;
 
-    // Ensure contest with 2 active rounds exists
-    let contest = await prisma.contest.findFirst({
-      where: { status: 'ACTIVE' },
+    // Always create an isolated synthetic contest so this suite never depends on
+    // or mutates seeded Round 1/2 questions (e.g. after the Round 1/2 arena swap)
+    await prisma.contest.deleteMany({ where: { title: 'Fullscreen Verification Contest' } });
+    const contest = await prisma.contest.create({
+      data: {
+        title: 'Fullscreen Verification Contest',
+        description: 'Testing fullscreen violation rules',
+        status: 'ACTIVE',
+        rounds: {
+          create: [
+            {
+              roundNumber: 1,
+              title: 'Test Round 1',
+              description: 'Synthetic Round 1 for fullscreen policy verification',
+              type: 'MCQ_OUTPUT_CODING',
+              status: 'ACTIVE',
+              startTime: new Date(Date.now() - 3600000),
+              endTime: new Date(Date.now() + 7200000),
+              durationMinutes: 45,
+              questions: {
+                create: [
+                  {
+                    orderNumber: 1,
+                    title: 'Q1 MCQ',
+                    description: 'Sample MCQ',
+                    type: 'MCQ',
+                    points: 10,
+                    options: {
+                      create: [
+                        { text: 'Correct A', isCorrect: true, orderNumber: 1 },
+                        { text: 'Wrong B', isCorrect: false, orderNumber: 2 },
+                      ],
+                    },
+                  },
+                  {
+                    orderNumber: 2,
+                    title: 'Q2 Code',
+                    description: 'Sample Coding',
+                    type: 'CODING',
+                    points: 20,
+                    testCases: {
+                      create: [
+                        { input: '5', expectedOutput: '25', isPublic: true },
+                        { input: '6', expectedOutput: '36', isPublic: false },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+            {
+              roundNumber: 2,
+              title: 'Test Round 2',
+              description: 'Synthetic Round 2 for fullscreen policy verification',
+              type: 'DEBUGGING_JUMBLED',
+              status: 'ACTIVE',
+              startTime: new Date(Date.now() - 3600000),
+              endTime: new Date(Date.now() + 7200000),
+              durationMinutes: 45,
+              questions: {
+                create: [
+                  {
+                    orderNumber: 1,
+                    title: 'Q1 Round 2',
+                    description: 'Sample Debugging',
+                    type: 'DEBUGGING',
+                    points: 20,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
       include: {
         rounds: {
           orderBy: { roundNumber: 'asc' },
@@ -102,85 +173,6 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
         },
       },
     });
-
-    if (!contest || contest.rounds.length < 2) {
-      contest = await prisma.contest.create({
-        data: {
-          title: 'Fullscreen Verification Contest',
-          description: 'Testing fullscreen violation rules',
-          status: 'ACTIVE',
-          rounds: {
-            create: [
-              {
-                roundNumber: 1,
-                title: 'Test Round 1',
-                type: 'MCQ_OUTPUT_CODING',
-                status: 'ACTIVE',
-                startTime: new Date(Date.now() - 3600000),
-                endTime: new Date(Date.now() + 7200000),
-                durationMinutes: 45,
-                questions: {
-                  create: [
-                    {
-                      orderNumber: 1,
-                      title: 'Q1 MCQ',
-                      description: 'Sample MCQ',
-                      type: 'MCQ',
-                      points: 10,
-                      options: {
-                        create: [
-                          { text: 'Correct A', isCorrect: true, orderNumber: 1 },
-                          { text: 'Wrong B', isCorrect: false, orderNumber: 2 },
-                        ],
-                      },
-                    },
-                    {
-                      orderNumber: 2,
-                      title: 'Q2 Code',
-                      description: 'Sample Coding',
-                      type: 'CODING',
-                      points: 20,
-                      testCases: {
-                        create: [
-                          { input: '5', expectedOutput: '25', isPublic: true },
-                          { input: '6', expectedOutput: '36', isPublic: false },
-                        ],
-                      },
-                    },
-                  ],
-                },
-              },
-              {
-                roundNumber: 2,
-                title: 'Test Round 2',
-                type: 'DEBUGGING_JUMBLED',
-                status: 'ACTIVE',
-                startTime: new Date(Date.now() - 3600000),
-                endTime: new Date(Date.now() + 7200000),
-                durationMinutes: 45,
-                questions: {
-                  create: [
-                    {
-                      orderNumber: 1,
-                      title: 'Q1 Round 2',
-                      description: 'Sample Debugging',
-                      type: 'DEBUGGING',
-                      points: 20,
-                    },
-                  ],
-                },
-              },
-            ],
-          },
-        },
-        include: {
-          rounds: {
-            orderBy: { roundNumber: 'asc' },
-            include: { questions: { include: { options: true, testCases: true } } },
-          },
-        },
-      });
-    }
 
     contestId = contest.id;
     const r1 = contest.rounds.find((r) => r.roundNumber === 1)!;
@@ -317,6 +309,9 @@ describe('CODEBREAK Fullscreen Violation Policy & Automatic Submission Test Suit
     await prisma.user.deleteMany({
       where: { email: { in: [testParticipantEmail, testAdminEmail] } },
     });
+    if (contestId) {
+      await prisma.contest.deleteMany({ where: { id: contestId } });
+    }
   });
 
   it('1. Participant enters active Round 1 with 0 fullscreen exits', async () => {

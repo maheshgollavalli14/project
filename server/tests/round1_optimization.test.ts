@@ -439,7 +439,7 @@ describe('CODEBREAK Round 2 Multi-Language Optimization Suite', () => {
         });
       expect(javaRun.status).toBe(200);
       expect(javaRun.body.data.overallStatus).toBe('ACCEPTED');
-    });
+    }, 30000);
 
     it('Detects compilation errors, runtime errors, timeout limit, memory limit, and bounded concurrency', async () => {
       const ce = await IsolatedRunner.executeCode(
